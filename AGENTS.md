@@ -192,6 +192,7 @@
   2. **官方 web bundle**：从 `https://ticktick.com/webapp` 抓取含 `TT_SKIP` / `FORGETTINGCURVE` 的 JS chunk，与 App 逻辑互证（如 `RepeatUtils.isOfficialWorkDayRepeat`）。
   3. **OpenAPI**：`developer.ticktick.com` 的任务字段模型（`repeatFlag`、`repeatFrom` 等）；第三方 SDK（dida365-cli、ticktick-sdk）的模型定义可交叉验证。
 - **apk-res/**：放解包/反编译产物的本地目录，**已在 `.gitignore` 屏蔽，不要提交**（体积大、有版权）。
+- **分析时顺手维护 `apk-res/CODE_MAP.md`**：每次为了排查某个行为去读 APK / web bundle 时，必须把本次新确认（或修正）的混淆类映射补进 `apk-res/CODE_MAP.md`——写清混淆名/实际类、职责、关键字段/方法、依据（调用方或文件内证据）、置信度（高/中/低）和日期；没有证据的猜测放到「待确认 / TODO」，不要写成结论。CODE_MAP 同样在 `apk-res/` 下、不入库，无需提交。
 - **制作流程（必须先征得用户同意，不要自动创建）**：
   ```bash
   mkdir -p apk-res && cd apk-res

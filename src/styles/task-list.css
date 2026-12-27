@@ -2035,3 +2035,15 @@ margin-right: auto 把图标组推到最右，现在改由取消按钮承担这�
 .dida-task-view.dida-task-title-hidden .dida-task-header h3 {
     display: none;
 }
+
+/* 任务行时间旁的提醒铃铛（与滴答原版一致，仅表示「有提醒」） */
+.dida-task-reminder-bell {
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-muted);
+}
+
+.dida-task-reminder-bell svg {
+    width: 12px;
+    height: 12px;
+}

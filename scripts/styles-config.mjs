@@ -8,6 +8,7 @@ export const STYLE_SOURCES = [
     "task-details.css",
     "calendar.css",
     "recent-tasks.css",
+    "reminder.css",
     "menus.css",
     "modals.css",
     "settings.css"

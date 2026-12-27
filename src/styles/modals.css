@@ -1699,8 +1699,8 @@
     .dida-quadrant-window {
         width: calc(100vw - 16px);
         max-width: calc(100vw - 16px);
-        height: calc(100vh - 16px);
-        max-height: calc(100vh - 16px);
+        height: calc(var(--dida-viewport-height, 100vh) - 16px);
+        max-height: calc(var(--dida-viewport-height, 100vh) - 16px);
     }
 
     .dida-quadrant-content {
@@ -1720,7 +1720,7 @@
     .dida-pomodoro-window {
         width: calc(100vw - 16px);
         max-width: calc(100vw - 16px);
-        max-height: calc(100vh - 16px);
+        max-height: calc(var(--dida-viewport-height, 100vh) - 16px);
     }
 
 }

@@ -94,7 +94,8 @@
 
 /* 标题内标签样式（#tag），尽量贴近 Obsidian 标签风格：
 列表视图、时间块视图、时间线视图统一使用 */
-.dida-time-block-task-title .dida-task-tag {
+.dida-time-block-task-title .dida-task-tag,
+.dida-overflow-task-title .dida-task-tag {
     display: inline-flex;
     align-items: center;
     max-width: 100%;
@@ -109,13 +110,15 @@
     white-space: nowrap;
 }
 
-.theme-dark .dida-time-block-task-title .dida-task-tag {
+.theme-dark .dida-time-block-task-title .dida-task-tag,
+.theme-dark .dida-overflow-task-title .dida-task-tag {
     background-color: rgba(255, 255, 255, 0.06);
     border-color: rgba(255, 255, 255, 0.18);
 }
 
 /* 标题内脚注样式（[^1]）右上角小号文字 */
-.dida-time-block-task-title .dida-task-footnote {
+.dida-time-block-task-title .dida-task-footnote,
+.dida-overflow-task-title .dida-task-footnote {
     font-size: 10px;
     vertical-align: super;
     opacity: 0.7;
@@ -130,8 +133,8 @@
     border-radius: var(--dida-radius-lg);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
     padding: 14px;
-    width: min(360px, calc(100vw - 24px));
-    max-height: calc(100vh - 24px);
+    width: min(360px, calc(var(--dida-viewport-width, 100vw) - 24px));
+    max-height: calc(var(--dida-viewport-height, 100vh) - 24px);
     overflow-y: auto;
     box-sizing: border-box;
     opacity: 1;
@@ -1191,8 +1194,8 @@
     left: 0;
     right: -8px;
     top: 0;
-    height: 0.5px;
-    background: var(--background-modifier-border);
+    height: 0.7px;
+    background: color-mix(in srgb, var(--background-modifier-border) 94%, var(--text-muted) 6%);
 }
 
 /* 时间块视图：任务块悬停时层级更高，避免重叠遮挡 */
@@ -1739,6 +1742,9 @@
     position: fixed;
     /* 主日期弹层用的是 1000，浮层必须压在它上面 */
     z-index: 1001;
+    max-height: calc(var(--dida-viewport-height, 100vh) - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: var(--dida-space-10) var(--dida-space-12);
     border-radius: var(--dida-radius-10);
     background: var(--background-primary);
@@ -2242,6 +2248,10 @@
 .dida-schedule-time-popover {
     position: fixed;
     z-index: 1001;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(var(--dida-viewport-height, 100vh) - 16px);
+    overflow: hidden;
     padding: var(--dida-space-6);
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--dida-radius-xl);
@@ -2253,7 +2263,9 @@
 .dida-schedule-time-list {
     position: relative;
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
+    min-height: 0;
     max-height: 264px;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -2564,7 +2576,7 @@
     width: min(252px, calc(100vw - 24px));
     max-width: min(252px, calc(100vw - 24px));
     padding: var(--dida-space-8);
-    max-height: calc(100vh - 32px);
+    max-height: calc(var(--dida-viewport-height, 100vh) - 32px);
 
     width: min(300px, calc(100vw - 24px));
     max-width: min(300px, calc(100vw - 24px));
@@ -2644,6 +2656,7 @@
 
 /* 时刻浮层顶部的手动输入框：像原版一样直接键入 HH:mm 后回车（桌面端打开即聚焦） */
 .dida-schedule-time-input-row {
+    flex: 0 0 auto;
     padding: 2px 4px 6px;
     margin-bottom: var(--dida-space-4);
     border-bottom: 1px solid var(--background-modifier-border);
@@ -3028,13 +3041,6 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
     transition: none;
 }
 
-/* 单点时间块（只有时刻，没有区间）：top 已在 renderTimeTaskBlock 中设到时刻线，
-用 translateY(-50%) 让块的中心对准该时刻，而不是以块顶边对齐（长标题/content
-高度变化也不会把中心带偏）。单点任务不生成缩放把手。 */
-.dida-time-block-task.is-point-time-task {
-    transform: translateY(-50%);
-}
-
 /* 时间块标题最多显示 3 行（含 hover 态；hover 规则原本把 overflow 设成 visible，
 必须用同等优先级的后置规则压过）。 */
 .dida-time-block-task:hover .dida-time-block-task-title {
@@ -3068,19 +3074,14 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
     word-break: break-all;
 }
 
-/* 15/30/45 分钟小刻度线：原本 opacity 0.28 叠加浅色主题的 border 变量几乎不可见，
-提高到 0.65 让桌面端也能看清。 */
+/* 15/30/45 分钟小刻度线：比整点线略细（0.6px），使用实色 border 保证清晰 */
 .dida-time-block-quarter-line {
     position: absolute;
     left: 42px;
     right: -8px;
-    height: 1px;
+    height: 0.6px;
     background: var(--background-modifier-border);
-    opacity: 0.28;
     pointer-events: none;
-
-    background: var(--background-modifier-border);
-    opacity: 0.65;
 }
 
 /* 时间网格拖动新建任务的草稿块：标题为空且聚焦时显示占位提示，
@@ -3278,6 +3279,18 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
 /* ---- 日视图重叠簇溢出聚合卡片（超过最小可读列宽上限的任务收纳于此） ---- */
 .dida-time-block-task.dida-time-block-overflow-card {
     cursor: pointer;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.dida-time-block-task.dida-time-block-overflow-card:hover,
+.dida-time-block-task.dida-time-block-overflow-card:focus-visible {
+    z-index: 40;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+}
+
+.dida-time-block-task.dida-time-block-overflow-card:active {
+    filter: brightness(0.96);
 }
 
 .dida-time-block-task.dida-time-block-overflow-card .dida-time-block-overflow-count {
@@ -4075,4 +4088,363 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
         opacity: 1;
     }
 
+}
+
+/* ---- 提醒浮层（日期/时间选择器底部「提醒」行）：多选，勾选样式复用时刻列表 ---- */
+.dida-schedule-reminder-popover {
+    min-width: 168px;
+}
+
+.dida-schedule-reminder-popover .dida-schedule-reminder-clear {
+    justify-content: flex-start;
+    margin-top: 2px;
+    border-top: 1px solid var(--background-modifier-border);
+    border-radius: 0 0 7px 7px;
+    color: var(--text-muted);
+}
+
+.dida-schedule-reminder-popover .dida-schedule-reminder-clear:hover {
+    color: var(--text-error);
+}
+
+/* 提醒行已设置时与重复行一致，用强调色提示 */
+.dida-calendar-popup .dida-task-schedule-actions .dida-task-schedule-reminder-row.is-set .dida-task-schedule-repeat-icon {
+    color: var(--interactive-accent);
+}
+
+/* 提醒浮层底部的「自定义提前分钟数」行 */
+.dida-schedule-reminder-popover .dida-schedule-reminder-custom {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--dida-space-6);
+    padding: var(--dida-space-6) var(--dida-space-2) var(--dida-space-2);
+    margin-top: var(--dida-space-2);
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.dida-schedule-reminder-popover .dida-schedule-reminder-custom-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 28px;
+    padding: 0 var(--dida-space-8);
+    font-size: 12px;
+}
+
+.dida-schedule-reminder-popover .dida-schedule-reminder-custom-add {
+    flex: 0 0 auto;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 var(--dida-space-10);
+    border: none;
+    border-radius: 7px;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+    box-shadow: none;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+/* 日历多选：任务 chip / 跨天长条 / 全天块 / 时间块选中态与 Ctrl 框选 */
+.dida-calendar-task-chip.is-task-selected,
+.dida-calendar-month-span-bar.is-task-selected,
+.dida-time-block-all-day.is-task-selected,
+.dida-time-block-task.is-task-selected {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+    background-image: linear-gradient(
+        color-mix(in srgb, var(--interactive-accent) 22%, transparent),
+        color-mix(in srgb, var(--interactive-accent) 22%, transparent)
+    );
+}
+
+.dida-calendar-task-chip.is-task-selectable,
+.dida-calendar-month-span-bar.is-task-selectable,
+.dida-time-block-all-day.is-task-selectable,
+.dida-time-block-task.is-task-selectable {
+    cursor: pointer;
+}
+
+.dida-task-view.is-calendar-marquee-active {
+    user-select: none;
+}
+
+.dida-calendar-marquee-box {
+    position: fixed;
+    z-index: var(--layer-menu, 65);
+    box-sizing: border-box;
+    border: 1px solid var(--interactive-accent);
+    border-radius: var(--dida-radius-sm);
+    background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+    pointer-events: none;
+}
+
+/* ---- 日/周视图重叠任务聚合卡片展开面板：桌面锚定浮层 / 手机底部面板 ---- */
+.dida-overflow-popover {
+    position: fixed;
+    z-index: var(--layer-menu, 65);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: 320px;
+    max-width: calc(var(--dida-viewport-width, 100vw) - 16px);
+    max-height: min(420px, calc(var(--dida-viewport-height, 100vh) - 16px));
+    padding: var(--dida-space-6);
+    overflow: hidden;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--dida-radius-xl);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+    color: var(--text-normal);
+    font-size: 13px;
+    outline: none;
+    animation: dida-task-context-menu-in 120ms ease-out;
+}
+
+.dida-overflow-popover-grip {
+    display: none;
+}
+
+.dida-overflow-popover-header {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: var(--dida-space-8);
+    padding: var(--dida-space-4) var(--dida-space-2) var(--dida-space-6) var(--dida-space-8);
+}
+
+.dida-overflow-popover-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-overflow-popover .dida-overflow-popover-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: var(--dida-radius-md);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.dida-overflow-popover .dida-overflow-popover-close:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.dida-overflow-popover .dida-overflow-popover-close svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-overflow-popover-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--dida-space-2);
+    min-height: 0;
+    padding: 0 var(--dida-space-2) var(--dida-space-2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.dida-overflow-task-row {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: var(--dida-space-2);
+    min-height: 42px;
+    padding: 0 var(--dida-space-4);
+    box-sizing: border-box;
+    border-radius: var(--dida-radius-lg);
+    cursor: pointer;
+}
+
+.dida-overflow-task-row:hover {
+    background: var(--background-modifier-hover);
+}
+
+.dida-overflow-task-row .dida-overflow-task-checkbox {
+    flex: 0 0 auto;
+    margin: 0;
+    cursor: pointer;
+}
+
+.dida-overflow-task-row .dida-overflow-task-open {
+    display: flex;
+    align-items: stretch;
+    flex: 1 1 auto;
+    gap: var(--dida-space-10);
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    padding: var(--dida-space-8) var(--dida-space-6);
+    border: none;
+    border-radius: var(--dida-radius-lg);
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dida-overflow-task-row .dida-overflow-task-open:hover {
+    background: transparent;
+}
+
+.dida-overflow-task-row .dida-overflow-task-open:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--interactive-accent);
+}
+
+.dida-overflow-task-color {
+    flex: 0 0 auto;
+    align-self: stretch;
+    width: 3px;
+    min-height: 22px;
+    border-radius: var(--dida-radius-pill);
+}
+
+.dida-overflow-task-content {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.dida-overflow-task-title {
+    display: block;
+    color: var(--text-normal);
+    font-size: 13.5px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.dida-overflow-task-title.is-completed {
+    color: var(--text-muted);
+    text-decoration: line-through;
+}
+
+.dida-overflow-task-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dida-space-6);
+    color: var(--text-muted);
+    font-size: 11.5px;
+    line-height: 1.35;
+}
+
+.dida-overflow-task-time {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.dida-overflow-task-parent {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-overflow-popover.is-mobile-sheet {
+    top: auto;
+    right: 0;
+    bottom: var(--dida-viewport-bottom-inset, 0px);
+    left: 0;
+    width: auto;
+    max-width: none;
+    max-height: min(62vh, calc(var(--dida-viewport-height, 100vh) - 8px));
+    padding: var(--dida-space-8) var(--dida-space-4) calc(var(--dida-space-8) + env(safe-area-inset-bottom, 0px));
+    border-width: 1px 0 0;
+    border-radius: var(--dida-radius-2xl) var(--dida-radius-2xl) 0 0;
+    box-shadow: 0 -10px 32px rgb(0 0 0 / 24%);
+    animation: dida-overflow-sheet-in 180ms ease-out;
+    --checkbox-size: 20px;
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-popover-grip {
+    display: block;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 4px;
+    margin: 0 auto var(--dida-space-6);
+    border-radius: var(--dida-radius-pill);
+    background: var(--background-modifier-border);
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-popover-header {
+    padding: 0 var(--dida-space-4) var(--dida-space-6) var(--dida-space-8);
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-popover-title {
+    color: var(--text-normal);
+    font-size: 15px;
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-popover-close {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-task-row {
+    min-height: 50px;
+    padding: 0 var(--dida-space-2);
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-task-row .dida-overflow-task-open {
+    gap: var(--dida-space-12);
+    padding: var(--dida-space-10) var(--dida-space-6);
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-task-title {
+    font-size: 15px;
+}
+
+.dida-overflow-popover.is-mobile-sheet .dida-overflow-task-meta {
+    font-size: 12px;
+}
+
+/* 手机端底部导航栏会盖住贴底面板：面板抬到导航栏上方，底内边距不再重复叠加安全区。 */
+body.is-phone .dida-overflow-popover.is-mobile-sheet {
+    bottom: var(--dida-viewport-bottom-inset, var(--navbar-height, 0px));
+    padding-bottom: calc(var(--dida-space-8) + max(0px, env(safe-area-inset-bottom, 0px) - var(--navbar-bottom-offset, 0px)));
+}
+
+body.is-phone.is-floating-nav .dida-overflow-popover.is-mobile-sheet {
+    bottom: calc(var(--dida-viewport-bottom-inset, calc(var(--navbar-height, 0px) + var(--navbar-bottom-offset, 0px))) + var(--dida-space-4));
+}
+
+@keyframes dida-overflow-sheet-in {
+    from {
+        opacity: 0;
+        transform: translateY(16px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }

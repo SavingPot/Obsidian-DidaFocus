@@ -2,6 +2,7 @@ import { Notice } from "obsidian";
 import DidaFocusPlugin from "../main";
 import { formatTaskLine } from "../taskLineFormat";
 import { applyTaskScheduleToPayload, mergeOwnTaskScheduleResponse, mergeRemoteTaskSchedule, normalizeRemoteScheduleDates } from "../taskScheduleSync";
+import { serializeTaskRemindersForDida } from "../taskReminders";
 import { DIDA_TASK_STATUS_ABANDONED, DIDA_TASK_STATUS_COMPLETED, DIDA_TASK_STATUS_NORMAL, isTaskAbandoned } from "../taskStatus";
 import { SyncRunContext, SyncRunCoordinator } from "../sync/SyncRunCoordinator";
 import { resolvePendingTaskConflict } from "../sync/TaskConflictPolicy";
@@ -1389,6 +1390,7 @@ export class TaskSyncService {
         if (remoteParentId) payload.parentId = remoteParentId;
         if (task.items && Array.isArray(task.items)) payload.items = task.items;
         if (Array.isArray(task.tags)) payload.tags = task.tags.slice();
+        if (Array.isArray(task.reminders) && task.reminders.length > 0) payload.reminders = serializeTaskRemindersForDida(task.reminders);
         applyTaskScheduleToPayload(payload, task, this.getUserTimeZone());
         if (task.priority !== undefined) payload.priority = task.priority;
         if (isTaskAbandoned(task)) payload.status = DIDA_TASK_STATUS_ABANDONED;
@@ -1430,7 +1432,7 @@ export class TaskSyncService {
                 task.parentId = data.parentId || task.parentId || null;
                 if (task.didaId) this.normalizeChildrenParentId(task);
                 if (data.items && Array.isArray(data.items) && data.items.length > 0) task.items = data.items;
-                task.reminders = data.reminders || [];
+                if (Array.isArray(data.reminders) && data.reminders.length > 0) task.reminders = data.reminders;
                 task.repeatFlag = data.repeatFlag || null;
                 task.priority = data.priority || 0;
                 const createdSortOrder = normalizeRemoteSortOrder(data.sortOrder);
@@ -1467,7 +1469,7 @@ export class TaskSyncService {
             if (includeParent && remoteParentId !== undefined) payload.parentId = this.encodeParentIdForTaskUpdate(remoteParentId);
             if (task.items && Array.isArray(task.items)) payload.items = task.items;
             if (Array.isArray(task.tags)) payload.tags = task.tags.slice();
-            if (task.reminders && Array.isArray(task.reminders)) payload.reminders = task.reminders;
+            if (task.reminders && Array.isArray(task.reminders)) payload.reminders = serializeTaskRemindersForDida(task.reminders);
             if (typeof task.repeatFlag === "string") {
                 const rf = task.repeatFlag.trim();
                 payload.repeatFlag = rf === "" ? "" : rf;

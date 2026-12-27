@@ -9,6 +9,7 @@ import { TaskNoteSyncManager } from './managers/TaskNoteSyncManager';
 import { NativeTaskSyncManager } from './managers/NativeTaskSyncManager';
 import { NoteSyncManager } from './managers/NoteSyncManager';
 import { RepeatTaskManager } from './managers/RepeatTaskManager';
+import { ReminderNotifier } from './managers/ReminderNotifier';
 import { SyncManager } from './managers/SyncManager';
 import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
 import { LocalDeletionTracker } from './sync/LocalDeletionTracker';
@@ -32,11 +33,15 @@ import { buildCompletedTaskCacheSegment, fetchCompletedTasksByRange, filterCompl
 import { CompletedTaskCacheSegment, CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRunSource, DidaProject, DidaFocusSettings, DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, ProjectCatalogEntry, SyncResult, TagCatalogEntry, TaskScheduleInput } from './types';
 import { applyParsedLineToTask, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, parseTaskLine, TaskLineMetadata } from './taskLineFormat';
 import { normalizeDidaTaskCollapsedStates } from './taskTree';
+import { resolveTaskRemindersForSchedule } from './taskReminders';
 import { TASK_DATE_FILTER_TAB_VALUES } from './taskDateFilter';
 import { archiveDeletedTaskInto, DIDA_TASK_STATUS_ABANDONED, isTaskAbandoned } from './taskStatus';
 import { buildCompletedTaskNode, buildPomodoroStartedEvent, DIDAFOCUS_POMODORO_STARTED_EVENT, DIDAFOCUS_TASK_COMPLETED_EVENT, DIDAFOCUS_TASK_UNCOMPLETED_EVENT, DidaTaskCompletedEvent, DidaTaskUncompletedEvent } from './eventOut';
 import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
+import { disposeReminderSound, primeReminderSound } from "./reminderSound";
+import { clearReminderPopups } from "./reminderPopup";
 import { elevateMenuAboveLayers, ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, normalizeRemoteSortOrder } from './utils';
+import { acquireViewportSync, getVisibleViewport } from './viewport';
 import { DEFAULT_INBOX_COLOR, isDefaultProjectColor, normalizeProjectColor } from './projectColor';
 import { normalizeHexColor } from './colorUtils';
 import { findTagHueInCatalog } from './tagColor';
@@ -182,6 +187,7 @@ export default class DidaFocusPlugin extends Plugin {
     nativeTaskSyncManager: NativeTaskSyncManager;
     noteSyncManager: NoteSyncManager;
     repeatTaskManager: RepeatTaskManager;
+    reminderNotifier: ReminderNotifier;
     taskNoteSyncManager: TaskNoteSyncManager;
     settingTab: DidaFocusSettingTab;
     currentTaskActionMenu: TaskActionMenu | null = null;
@@ -220,6 +226,7 @@ export default class DidaFocusPlugin extends Plugin {
     isReverseUpdating: boolean = false;
     _deletionReviewOpen: boolean = false;
     private legacyCheckStarted = false;
+    private viewportSyncRelease: (() => void) | null = null;
     _taskStoreBatchDepth: number = 0;
     _taskStoreDirtyDuringBatch: boolean = false;
     private didaLinkIdToPaths: Map<string, Set<string>> = new Map();
@@ -268,16 +275,31 @@ export default class DidaFocusPlugin extends Plugin {
         return localizedProjectName(name, this.getUiLanguage());
     }
 
+    private releaseViewportSync(): void {
+        if (this.viewportSyncRelease) {
+            this.viewportSyncRelease();
+            this.viewportSyncRelease = null;
+        }
+    }
+
     async onload() {
         await this.loadSettings();
+        this.releaseViewportSync();
+        this.viewportSyncRelease = acquireViewportSync(document, window);
         this.initializeChinaHolidays();
         document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 80}px`);
 
         // Browsers keep an AudioContext suspended until a user gesture; prime it
         // on any pointer/key input so the completion sound still plays even when
         // the completion itself is debounced (task list checkboxes).
-        this.registerDomEvent(document, "pointerdown", () => primeCompletionSound());
-        this.registerDomEvent(document, "keydown", () => primeCompletionSound());
+        this.registerDomEvent(document, "pointerdown", () => {
+            primeCompletionSound();
+            primeReminderSound();
+        });
+        this.registerDomEvent(document, "keydown", () => {
+            primeCompletionSound();
+            primeReminderSound();
+        });
 
         this.apiClient = new DidaApiClient(this);
         this.syncManager = new SyncManager(this);
@@ -305,6 +327,8 @@ export default class DidaFocusPlugin extends Plugin {
         });
         this.syncManager.attachUnifiedSyncEngine(this.unifiedSyncEngine);
         this.repeatTaskManager = new RepeatTaskManager(this);
+        this.reminderNotifier = new ReminderNotifier(this);
+        this.reminderNotifier.start();
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
         this.registerEditorExtension(createNativeTaskActionExtension(lineNumber => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -459,6 +483,7 @@ export default class DidaFocusPlugin extends Plugin {
     }
 
     async onunload() {
+        this.releaseViewportSync();
         this.taskViewDockPluginUnloading = true;
         if (this.taskViewDockPersistTimer !== null) {
             window.clearTimeout(this.taskViewDockPersistTimer);
@@ -471,6 +496,9 @@ export default class DidaFocusPlugin extends Plugin {
             await this.mcpServerManager.stop();
         }
         disposeTaskCompletionSound();
+        this.reminderNotifier?.stop();
+        clearReminderPopups();
+        disposeReminderSound();
         this.clearAutoSync();
         this.syncManager?.dispose();
         await this.apiClient?.dispose();
@@ -3139,6 +3167,16 @@ export default class DidaFocusPlugin extends Plugin {
 
     // Task Management
     async addTask(title: string, projectName: string = INBOX_PROJECT_NAME, projectId: string = "inbox", shouldSync: boolean = true, dueDate: string | null = null, schedule?: TaskScheduleInput, priority: number = 0, tags: string[] = []): Promise<DidaTask> {
+        // 新建任务也走同一套自动提醒规则（时间点 / 时间段开始 / 时间段结束）。
+        const reminders = schedule
+            ? resolveTaskRemindersForSchedule({
+                startDate: schedule.startDate ? new Date(schedule.startDate) : null,
+                dueDate: schedule.dueDate ? new Date(schedule.dueDate) : (dueDate ? new Date(dueDate) : null),
+                isAllDay: schedule.isAllDay,
+                repeatFlag: schedule.repeatFlag || null,
+                reminders: schedule.reminders
+            }, [], this.settings)
+            : [];
         const newTask: DidaTask = {
             id: Date.now().toString(),
             title: title,
@@ -3159,7 +3197,8 @@ export default class DidaFocusPlugin extends Plugin {
             timeZone: this.getUserTimeZone(),
             isFloating: false,
             isAllDay: schedule?.isAllDay ?? false,
-            repeatFlag: schedule?.repeatFlag || undefined
+            repeatFlag: schedule?.repeatFlag || undefined,
+            reminders: reminders.length > 0 ? reminders : undefined
         };
 
         this.settings.tasks = this.settings.tasks || [];
@@ -3656,8 +3695,6 @@ export default class DidaFocusPlugin extends Plugin {
             const el = popup.element!;
             el.setCssStyles({
                 position: "fixed",
-                width: "400px",
-                maxHeight: "300px",
                 overflowY: "auto",
                 backgroundColor: "var(--background-primary)",
                 border: "1px solid var(--background-modifier-border)",
@@ -3702,20 +3739,34 @@ export default class DidaFocusPlugin extends Plugin {
             }
             if (!anchor && editorDom) anchor = editorDom.getBoundingClientRect();
 
-            const popupRect = el.getBoundingClientRect();
-            const margin = 10;
-            let nextLeft = anchor ? anchor.left : margin;
-            let nextTop = anchor ? anchor.bottom + 5 : 100;
-            if (nextTop + popupRect.height > window.innerHeight - margin) {
-                nextTop = (anchor ? anchor.top : 100) - popupRect.height - 5;
-            }
-            if (nextTop < margin) nextTop = margin;
-            if (nextLeft + popupRect.width > window.innerWidth - margin) nextLeft = window.innerWidth - popupRect.width - margin;
-            if (nextLeft < margin) nextLeft = margin;
-            el.setCssStyles({
-                left: `${Math.round(nextLeft)}px`,
-                top: `${Math.round(nextTop)}px`
-            });
+            const positionPopup = () => {
+                const doc = el.ownerDocument || document;
+                const win = doc.defaultView || window;
+                const vp = getVisibleViewport(doc, win);
+                const margin = 10;
+                el.setCssStyles({
+                    width: `${Math.min(400, Math.max(180, vp.width - margin * 2))}px`,
+                    maxHeight: `${Math.min(300, Math.max(120, vp.height - margin * 2))}px`
+                });
+                const popupRect = el.getBoundingClientRect();
+                let nextLeft = anchor ? anchor.left : vp.left + margin;
+                let nextTop = anchor ? anchor.bottom + 5 : vp.top + 100;
+                if (nextTop + popupRect.height > vp.bottom - margin) {
+                    nextTop = (anchor ? anchor.top : vp.top + 100) - popupRect.height - 5;
+                }
+                if (nextTop < vp.top + margin) nextTop = vp.top + margin;
+                if (nextTop + popupRect.height > vp.bottom - margin) {
+                    nextTop = Math.max(vp.top + margin, vp.bottom - popupRect.height - margin);
+                }
+                if (nextLeft + popupRect.width > vp.right - margin) nextLeft = vp.right - popupRect.width - margin;
+                if (nextLeft < vp.left + margin) nextLeft = vp.left + margin;
+                el.setCssStyles({
+                    left: `${Math.round(nextLeft)}px`,
+                    top: `${Math.round(nextTop)}px`
+                });
+            };
+            popup.positionOnResize = positionPopup;
+            positionPopup();
         } catch (e) { }
     }
 

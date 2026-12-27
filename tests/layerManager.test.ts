@@ -735,4 +735,168 @@ testDismissTopAndDisposeAllAndLowZ();
 testElevateHostMenuElement();
 testElevatedHostMenuFollowsTopLayer();
 
+
+class FakeVisualViewport {
+    width = 400;
+    height = 800;
+    offsetTop = 0;
+    offsetLeft = 0;
+    scale = 1;
+    listeners = new Map<string, Set<(event: any) => void>>();
+
+    addEventListener(type: string, listener: (event: any) => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(listener);
+    }
+
+    removeEventListener(type: string, listener: (event: any) => void) {
+        this.listeners.get(type)?.delete(listener);
+    }
+
+    dispatch(type: string, event: any = {}) {
+        for (const listener of Array.from(this.listeners.get(type) || [])) listener(event);
+    }
+
+    listenerCount(type: string) {
+        return this.listeners.get(type)?.size || 0;
+    }
+}
+
+function testVisualViewportKeyboardChanges() {
+    const { doc, win, manager } = createEnv();
+    (win as any).innerWidth = 400;
+    (win as any).innerHeight = 800;
+    const visualViewport = new FakeVisualViewport();
+    (win as any).visualViewport = visualViewport;
+
+    const events: string[] = [];
+    const callbackEl = new FakeElement("callback-layer");
+    const dismissEl = new FakeElement("dismiss-layer");
+    manager.open({
+        kind: "menu",
+        zIndex: LAYER_Z.menu,
+        elements: () => [callbackEl as unknown as Element],
+        scroll: "ignore",
+        resize: () => events.push("reposition"),
+        onDismiss: (reason) => events.push(`callback:${reason}`)
+    });
+    manager.open({
+        kind: "menu",
+        zIndex: LAYER_Z.menu + 1,
+        elements: () => [dismissEl as unknown as Element],
+        scroll: "ignore",
+        resize: "dismiss",
+        onDismiss: (reason) => events.push(`dismiss:${reason}`)
+    });
+
+    // 虚拟键盘弹出：可视视口高度缩小，回调层重定位，dismiss 层关闭，CSS 变量与 body 类同步
+    visualViewport.height = 480;
+    visualViewport.dispatch("resize");
+    assert.deepEqual(events, ["dismiss:resize", "reposition"]);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "480px");
+    assert.equal(doc.body.style.getPropertyValue("--dida-keyboard-inset"), "320px");
+    assert.equal(doc.body.classList.contains("dida-keyboard-open"), true);
+    events.length = 0;
+
+    // visualViewport 平移（iOS 键盘滚动）只触发重定位回调，不按 resize dismiss
+    const dismissAgain = new FakeElement("dismiss-again");
+    manager.open({
+        kind: "details",
+        zIndex: LAYER_Z.details,
+        elements: () => [dismissAgain as unknown as Element],
+        scroll: "ignore",
+        resize: "dismiss",
+        onDismiss: (reason) => events.push(`dismiss2:${reason}`)
+    });
+    visualViewport.offsetTop = 60;
+    visualViewport.dispatch("scroll");
+    assert.equal(events.includes("reposition"), true);
+    assert.equal(events.some((item) => item.startsWith("dismiss2:")), false);
+
+    // 键盘收起：height 恢复，body 类移除
+    visualViewport.offsetTop = 0;
+    visualViewport.height = 800;
+    visualViewport.dispatch("resize");
+    assert.deepEqual(events.filter((item) => item.startsWith("dismiss2:")), ["dismiss2:resize"]);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "800px");
+    assert.equal(doc.body.classList.contains("dida-keyboard-open"), false);
+
+    manager.disposeAll();
+    assert.equal(visualViewport.listenerCount("resize"), 0);
+    assert.equal(visualViewport.listenerCount("scroll"), 0);
+    assert.equal(doc.listenerCount("focusin"), 0);
+    assert.equal(doc.listenerCount("focusout"), 0);
+    assert.equal(win.listenerCount("resize"), 0);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "");
+    assert.equal(doc.body.classList.contains("dida-keyboard-open"), false);
+}
+
+testVisualViewportKeyboardChanges();
+
+function testObsidianKeyboardHeightChanges() {
+    const { doc, win, manager } = createEnv();
+    (win as any).innerWidth = 400;
+    (win as any).innerHeight = 800;
+
+    const observers: FakeMutationObserver[] = [];
+    class FakeMutationObserver {
+        target: any = null;
+        options: any = null;
+        disconnected = false;
+        constructor(private callback: () => void) {
+            observers.push(this);
+        }
+        observe(target: any, options: any) {
+            this.target = target;
+            this.options = options;
+        }
+        disconnect() {
+            this.disconnected = true;
+        }
+        trigger() {
+            this.callback();
+        }
+    }
+    (win as any).MutationObserver = FakeMutationObserver;
+
+    const events: string[] = [];
+    manager.open({
+        kind: "details",
+        zIndex: LAYER_Z.details,
+        elements: () => [new FakeElement("details") as unknown as Element],
+        scroll: "ignore",
+        resize: () => events.push("reposition"),
+        onDismiss: (reason) => events.push(`dismiss:${reason}`)
+    });
+    assert.equal(observers.length, 1);
+    assert.equal(observers[0].target, doc.body);
+    assert.equal(observers[0].options.attributes, true);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "800px");
+
+    // Obsidian 手机端只改 :root 的 --keyboard-height（MutationObserver 监听 style 变化）
+    doc.body.style.setProperty("--keyboard-height", "300px");
+    observers[0].trigger();
+    assert.deepEqual(events, ["reposition"]);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "500px");
+    assert.equal(doc.body.style.getPropertyValue("--dida-keyboard-inset"), "300px");
+    assert.equal(doc.body.classList.contains("dida-keyboard-open"), true);
+    events.length = 0;
+
+    // 键盘事件先于样式变量到达时，由事件兜底重算
+    doc.body.style.setProperty("--keyboard-height", "0px");
+    win.dispatch("keyboardDidHide", {});
+    assert.deepEqual(events, ["reposition"]);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "800px");
+    assert.equal(doc.body.style.getPropertyValue("--dida-keyboard-inset"), "0px");
+    assert.equal(doc.body.classList.contains("dida-keyboard-open"), false);
+
+    manager.disposeAll();
+    assert.equal(observers[0].disconnected, true);
+    assert.equal(win.listenerCount("keyboardDidShow"), 0);
+    assert.equal(win.listenerCount("keyboardDidHide"), 0);
+    assert.equal(doc.body.style.getPropertyValue("--dida-viewport-height"), "");
+}
+
+testObsidianKeyboardHeightChanges();
+
 console.log("layerManager tests passed");

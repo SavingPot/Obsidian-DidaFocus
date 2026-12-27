@@ -29,6 +29,11 @@ export interface ScheduleCalendarOptions {
     onShowToday?: () => void;
     /** 提供后会在月份导航上方画一排快捷日期（今天 / 明天 / 后天 / 下周）。 */
     onQuickSelect?: (date: Date) => void;
+    /**
+     * 「今天」对应的日期（逻辑日）。宿主应传 timeGrid 的逻辑日，
+     * 保证凌晨（早于 daily start hour）打开时和日视图的「今天」一致。
+     */
+    today?: Date;
     /** 重复规则：设置后把未来会重复的日期画成浅色圆。 */
     repeatFlag?: string | null;
     /** 重复规则的基准日期（任务的到期日）。 */
@@ -42,8 +47,8 @@ export interface ScheduleCalendarOptions {
 export function renderScheduleCalendar(container: HTMLElement, options: ScheduleCalendarOptions): void {
     container.empty();
 
+    const today = startOfDay(options.today ? new Date(options.today) : new Date());
     if (options.onQuickSelect) {
-        const today = startOfDay(new Date());
         const quickRow = container.createDiv("dida-calendar-quick-row");
         const quickItems = [
             { icon: "sun", label: options.t("schedule.today"), date: today },
@@ -94,8 +99,6 @@ export function renderScheduleCalendar(container: HTMLElement, options: Schedule
         days.push(date);
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
     const todayTime = today.getTime();
     const startTime = options.startDate.getTime();
     const endTime = options.endDate.getTime();

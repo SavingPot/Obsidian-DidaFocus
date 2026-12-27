@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import {
     clearTaskSchedule,
     createAllDayScheduleValueFromTimedTask,
+    createQuickDateScheduleValue,
     createTaskScheduleState,
+    findNearestScheduleTimeOption,
     getScheduleTimeOptions,
     setTaskScheduleAllDay,
     setTaskScheduleEndDate,
@@ -192,6 +194,13 @@ assert.equal(timeOptionsFromFive[midnightBoundaryIndex + 1], 1440);
 assert.equal(timeOptionsFromFive[midnightBoundaryIndex + 2], 0);
 assert.equal(timeOptionsFromFive[timeOptionsFromFive.length - 1], 4 * 60 + 45);
 
+// 打开时刻菜单时的定位目标：15:24 这类非刻度时间要落到最近的刻度（15:30），不能没有目标
+assert.equal(findNearestScheduleTimeOption(timeOptionsFromFive, 15 * 60 + 24), 15 * 60 + 30);
+assert.equal(findNearestScheduleTimeOption(timeOptionsFromFive, 15 * 60 + 15), 15 * 60 + 15);
+assert.equal(findNearestScheduleTimeOption(timeOptionsFromFive, 15 * 60 + 22), 15 * 60 + 15, "等距时保持列表里先出现的一项");
+assert.equal(findNearestScheduleTimeOption(timeOptionsFromFive, 1440), 1440);
+assert.equal(findNearestScheduleTimeOption([], 600), null);
+
 // 推迟一天：只改日期，具体时刻保持不变；跨年/跨月按本地日历推进
 const postponedPoint = shiftTaskScheduleDates({
     dueDate: new Date(2026, 11, 31, 13, 45, 30),
@@ -292,5 +301,58 @@ const cancelOutsideRange = createAllDayScheduleValueFromTimedTask({
 assert.equal(cancelOutsideRange.startDate, null);
 assert.equal(cancelOutsideRange.dueDate?.getDate(), 25);
 assert.equal(cancelOutsideRange.dueDate?.getHours(), 0);
+
+// 右键快捷日期：单点时间任务保留时间点，时间段/全天任务仍改成目标日全天
+{
+	const target = new Date(2026, 6, 3, 0, 0);
+	const dueOnlyPoint = createQuickDateScheduleValue({
+		dueDate: new Date(2026, 5, 26, 15, 15),
+		isAllDay: false,
+		repeatFlag: "RRULE:FREQ=WEEKLY"
+	}, target, true);
+	assert.equal(dueOnlyPoint.startDate, null);
+	assert.equal(dueOnlyPoint.dueDate?.getMonth(), 6);
+	assert.equal(dueOnlyPoint.dueDate?.getDate(), 3);
+	assert.equal(dueOnlyPoint.dueDate?.getHours(), 15);
+	assert.equal(dueOnlyPoint.dueDate?.getMinutes(), 15);
+	assert.equal(dueOnlyPoint.isAllDay, false);
+	assert.equal(dueOnlyPoint.repeatFlag, "RRULE:FREQ=WEEKLY");
+
+	const equalPoint = createQuickDateScheduleValue({
+		startDate: new Date(2026, 5, 26, 9, 30),
+		dueDate: new Date(2026, 5, 26, 9, 30),
+		isAllDay: false
+	}, target, true);
+	assert.equal(equalPoint.startDate, null);
+	assert.equal(equalPoint.dueDate?.getDate(), 3);
+	assert.equal(equalPoint.dueDate?.getHours(), 9);
+	assert.equal(equalPoint.dueDate?.getMinutes(), 30);
+	assert.equal(equalPoint.isAllDay, false);
+
+	const range = createQuickDateScheduleValue({
+		startDate: new Date(2026, 5, 26, 9, 0),
+		dueDate: new Date(2026, 5, 26, 11, 0),
+		isAllDay: false
+	}, target, true);
+	assert.equal(range.startDate, null);
+	assert.equal(range.dueDate?.getDate(), 3);
+	assert.equal(range.dueDate?.getHours(), 0);
+	assert.equal(range.isAllDay, true);
+
+	const allDay = createQuickDateScheduleValue({
+		startDate: new Date(2026, 5, 26, 0, 0),
+		dueDate: new Date(2026, 5, 26, 0, 0),
+		isAllDay: true
+	}, target, true);
+	assert.equal(allDay.isAllDay, true);
+	assert.equal(allDay.dueDate?.getHours(), 0);
+
+	const pointWithoutSetting = createQuickDateScheduleValue({
+		dueDate: new Date(2026, 5, 26, 15, 15),
+		isAllDay: false
+	}, target, false);
+	assert.equal(pointWithoutSetting.isAllDay, true);
+	assert.equal(pointWithoutSetting.dueDate?.getHours(), 0);
+}
 
 console.log("Task schedule tests passed");

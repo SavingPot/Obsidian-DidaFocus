@@ -8,6 +8,8 @@ import { setIconElement, showToggleMenu } from "../utils";
 import { DatePickerModal } from "../modals/DatePickerModal";
 import { DeleteConfirmModal } from "../modals/DeleteConfirmModal";
 
+export const CALENDAR_TASK_SELECTABLE_SELECTOR = ".dida-calendar-task-chip[data-task-key], .dida-calendar-month-span-bar[data-task-key], .dida-time-block-all-day[data-task-key], .dida-time-block-task[data-task-key]";
+
 export interface TaskSelectionHost {
     plugin: DidaFocusPlugin;
     app: App;
@@ -100,6 +102,16 @@ export class TaskSelectionController {
         }
     }
 
+    selectTaskKeys(taskKeys: Iterable<string>, options: { additive?: boolean } = {}): void {
+        const keys = Array.from(taskKeys).filter((key) => !!key);
+        if (!keys.length) return;
+        if (!options.additive) this.selectedTaskKeys.clear();
+        for (const key of keys) this.selectedTaskKeys.add(key);
+        this.selectionAnchorKey = keys[keys.length - 1];
+        this.taskSelectionMode = true;
+        this.syncTaskSelectionUI();
+    }
+
     private enterTaskSelectionFromRow(task: DidaTask) {
         const taskKey = getDidaTaskTreeKey(task);
         if (!taskKey) return;
@@ -186,6 +198,16 @@ export class TaskSelectionController {
             row.classList.toggle("is-task-selected", !!key && this.selectedTaskKeys.has(key));
             row.classList.toggle("is-task-selectable", this.taskSelectionMode);
         });
+        const calendarItems = this.containerEl.querySelectorAll<HTMLElement>(CALENDAR_TASK_SELECTABLE_SELECTOR);
+        if (calendarItems.length) {
+            const taskByKey = this.buildTaskKeyMap();
+            calendarItems.forEach((item) => {
+                const key = item.getAttribute("data-task-key") || "";
+                const selected = !!key && this.selectedTaskKeys.has(key);
+                item.classList.toggle("is-task-selected", selected);
+                item.classList.toggle("is-task-selectable", this.taskSelectionMode && (selected || (!!key && taskByKey.has(key))));
+            });
+        }
         this.renderTaskSelectionBar();
     }
 

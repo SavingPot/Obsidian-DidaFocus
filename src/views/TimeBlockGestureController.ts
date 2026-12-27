@@ -1,5 +1,6 @@
 import DidaFocusPlugin from "../main";
 import { MessageKey, MessageParams } from "../i18n";
+import { getVisibleViewport } from "../viewport";
 import {
     clampMinutes,
     computeTimeGridResizeDates,
@@ -94,6 +95,7 @@ export class TimeBlockGestureController {
         let mouseStartX = 0;
         let mouseStartY = 0;
         let lastTouchAt = 0;
+        let onKeyDown: ((event: KeyboardEvent) => void) | null = null;
 
         const on = (type: string, listener: (event: any) => void, options?: AddEventListenerOptions) => {
             el.addEventListener(type, listener, { ...(options || {}), signal });
@@ -111,6 +113,7 @@ export class TimeBlockGestureController {
             mouseActive = false;
             document.removeEventListener("mousemove", onMouseMove);
             document.removeEventListener("mouseup", onMouseUp);
+            if (onKeyDown) window.removeEventListener("keydown", onKeyDown, true);
         };
         const onMouseUp = (event: MouseEvent) => {
             if (!mouseActive) return;
@@ -136,6 +139,7 @@ export class TimeBlockGestureController {
             handlers.down({ x: event.clientX, y: event.clientY });
             document.addEventListener("mousemove", onMouseMove);
             document.addEventListener("mouseup", onMouseUp);
+            if (onKeyDown) window.addEventListener("keydown", onKeyDown, true);
         });
 
         let touchTracking = false;
@@ -183,6 +187,26 @@ export class TimeBlockGestureController {
             touchDragging = false;
             el.classList.remove("is-block-drag-armed");
             window.removeEventListener("contextmenu", touchContextMenuBlocker, true);
+            if (onKeyDown) window.removeEventListener("keydown", onKeyDown, true);
+        };
+
+        // 电脑端拖动 / 缩放任务时按 Esc 直接取消本次手势（不落定、不保存）。
+        // 监听放在 window 捕获阶段，尽量抢在 Obsidian 的全局 Esc 处理之前。
+        onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" && event.keyCode !== 27) return;
+            if (!mouseActive && !touchTracking) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (mouseActive) {
+                endMouse();
+                handlers.cancel();
+                this.suppressNextClickAfterDrag();
+                return;
+            }
+            const wasDragging = touchDragging;
+            resetTouch();
+            if (wasDragging) handlers.cancel();
+            this.suppressNextClickAfterDrag();
         };
 
         // 触摸手势进行中（含刚进入拖拽）吞掉系统 contextmenu：Android 长按约 500ms 弹菜单/
@@ -210,6 +234,7 @@ export class TimeBlockGestureController {
             touchDragging = false;
             touchStartX = touch.clientX;
             touchStartY = touch.clientY;
+            if (onKeyDown) window.addEventListener("keydown", onKeyDown, true);
             if (longPressMs <= 0) activateTouch();
             else longPressTimer = window.setTimeout(activateTouch, longPressMs);
         }, { passive: true });
@@ -288,8 +313,9 @@ export class TimeBlockGestureController {
             this.timeDropGuideEnd = document.body.createDiv("dida-time-block-drop-guide dida-time-block-drop-guide-end");
             this.timeDropGuideEndLabel = this.timeDropGuideEnd.createSpan("dida-time-block-drop-guide-label is-below");
         }
-        const viewTop = Math.max(rect.top, 0);
-        const viewBottom = Math.min(rect.bottom, window.innerHeight);
+        const vp = getVisibleViewport(document, window);
+        const viewTop = Math.max(rect.top, vp.top);
+        const viewBottom = Math.min(rect.bottom, vp.bottom);
         const place = (line: HTMLElement | null, label: HTMLElement | null, y: number, minutes: number, hide?: boolean) => {
             if (!line || !label) return;
             const visible = !hide && y >= viewTop && y <= viewBottom;
@@ -337,21 +363,24 @@ export class TimeBlockGestureController {
         hint.addClass("is-visible");
         const margin = 8;
         const gap = 14;
-        const viewportWidth = (typeof window !== "undefined" && window.innerWidth) || 0;
-        const viewportHeight = (typeof window !== "undefined" && window.innerHeight) || 0;
+        const vp = getVisibleViewport(hint.ownerDocument || document, window);
+        const viewportLeft = vp.left;
+        const viewportTop = vp.top;
+        const viewportWidth = vp.width;
+        const viewportHeight = vp.height;
         const hintWidth = hint.offsetWidth || 210;
         const hintHeight = hint.offsetHeight || 42;
         let left = clientX + gap;
-        if (viewportWidth > 0 && left + hintWidth > viewportWidth - margin) {
+        if (viewportWidth > 0 && left + hintWidth > viewportLeft + viewportWidth - margin) {
             left = clientX - gap - hintWidth;
         }
         left = viewportWidth > 0
-            ? Math.min(Math.max(margin, left), Math.max(margin, viewportWidth - margin - hintWidth))
+            ? Math.min(Math.max(viewportLeft + margin, left), Math.max(viewportLeft + margin, viewportLeft + viewportWidth - margin - hintWidth))
             : Math.max(margin, left);
         let top = clientY - gap - hintHeight;
-        if (top < margin) top = clientY + gap;
+        if (top < viewportTop + margin) top = clientY + gap;
         top = viewportHeight > 0
-            ? Math.min(Math.max(margin, top), Math.max(margin, viewportHeight - margin - hintHeight))
+            ? Math.min(Math.max(viewportTop + margin, top), Math.max(viewportTop + margin, viewportTop + viewportHeight - margin - hintHeight))
             : Math.max(margin, top);
         hint.setCssStyles({
             left: `${Math.round(left)}px`,
@@ -366,7 +395,7 @@ export class TimeBlockGestureController {
         windowStart: number,
         segment: { start: number; end: number }
     ) {
-        // 单点时间块以中心对齐时刻线，没有真实起止端可拖动缩放；给把手会把它改成区间。
+        // 单点时间块顶边对齐时刻线，没有真实起止端可拖动缩放；给把手会把它改成区间。
         if (isPointTimeGridTask(task)) return;
         // 多天任务：只在第一段给上把手、最后一段给下把手，中间日期不提供缩放。
         const topHandle = segment.start > 0 ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-top") : null;

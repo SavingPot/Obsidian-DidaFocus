@@ -1,5 +1,5 @@
 import { strict as assert } from "assert";
-import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeNodes, buildDidaTaskVisibleTaskKeys, getDidaTaskPath, normalizeDidaTaskCollapsedStates, orderDidaTaskChildrenUnderParents, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from "../src/taskTree";
+import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, buildDidaTaskTreeNodes, buildDidaTaskVisibleTaskKeys, getDidaTaskPath, normalizeDidaTaskCollapsedStates, normalizeDidaTaskSortMode, orderDidaTaskChildrenUnderParents, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from "../src/taskTree";
 import { DidaTask } from "../src/types";
 
 function task(id: string, title: string, parentId: string | null = null): DidaTask {
@@ -208,6 +208,57 @@ function task(id: string, title: string, parentId: string | null = null): DidaTa
     span.dueDate = "2026-12-17";
     span.isAllDay = true;
     assert.deepEqual(sortDidaTasksForTree([span, single]).map(t => t.title), ["Single", "Span"]);
+}
+
+{
+    // 排列方式：按创建时间（新的在前）；缺失创建时间排最后，再回落到时间安排
+    const older = task("older", "Older");
+    const newer = task("newer", "Newer");
+    const unknown = task("unknown", "Unknown");
+    older.createdAt = "2026-12-01T09:00:00.000Z";
+    newer.createdAt = "2026-12-20T09:00:00.000Z";
+    assert.deepEqual(
+        sortDidaTasksForTree([older, unknown, newer], "created").map(t => t.title),
+        ["Newer", "Older", "Unknown"]
+    );
+    assert.equal(normalizeDidaTaskSortMode("created"), "created");
+    assert.equal(normalizeDidaTaskSortMode("priority"), "priority");
+    assert.equal(normalizeDidaTaskSortMode("bogus"), "schedule");
+    assert.equal(normalizeDidaTaskSortMode(undefined), "schedule");
+
+    // 按重要度：高 → 低；同级回落到时间安排
+    const low = task("low", "Low");
+    const high = task("high", "High");
+    const medium = task("medium", "Medium");
+    low.priority = 0;
+    high.priority = 5;
+    medium.priority = 3;
+    assert.deepEqual(
+        sortDidaTasksForTree([low, high, medium], "priority").map(t => t.title),
+        ["High", "Medium", "Low"]
+    );
+    const samePriorityLater = task("same-priority-later", "Same priority later");
+    const samePriorityEarlier = task("same-priority-earlier", "Same priority earlier");
+    samePriorityLater.priority = 3;
+    samePriorityEarlier.priority = 3;
+    samePriorityLater.dueDate = "2026-12-15T09:00:00";
+    samePriorityEarlier.dueDate = "2026-12-14T09:00:00";
+    assert.deepEqual(
+        sortDidaTasksForTree([samePriorityLater, samePriorityEarlier], "priority").map(t => t.title),
+        ["Same priority earlier", "Same priority later"]
+    );
+
+    // 树索引的根/子任务都使用同一排列方式
+    const root = task("root-priority", "Root");
+    const childLow = task("child-low", "Child low", "root-priority");
+    const childHigh = task("child-high", "Child high", "root-priority");
+    childLow.priority = 1;
+    childHigh.priority = 5;
+    const index = buildDidaTaskTreeIndex([root, childLow, childHigh], "priority");
+    assert.deepEqual(
+        (index.childrenByParentId.get("root-priority") || []).map(t => t.title),
+        ["Child high", "Child low"]
+    );
 }
 
 {

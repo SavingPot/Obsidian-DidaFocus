@@ -3,6 +3,7 @@ import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetTy
 import { setIcon } from "obsidian";
 import { parseTaskLine } from "../taskLineFormat";
 import { Translator } from "../i18n";
+import { acquireViewportSync, getVisibleViewport } from "../viewport";
 
 interface NativeTaskActionDom {
     wrapper: HTMLElement;
@@ -15,6 +16,7 @@ interface ArmedAddState extends NativeTaskActionDom {
     timer: number;
     bubble: HTMLElement;
     reposition: () => void;
+    releaseViewport: (() => void) | null;
 }
 
 type BubblePlacement = "top" | "bottom";
@@ -23,23 +25,25 @@ function positionBubble(bubble: HTMLElement, button: HTMLElement): void {
     try {
         const margin = 8;
         const gap = 6;
+        const doc = bubble.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const vp = getVisibleViewport(doc, win);
         const rect = button.getBoundingClientRect();
         const bw = bubble.offsetWidth;
         const bh = bubble.offsetHeight;
-        const left = Math.min(
-            Math.max(margin, rect.left + rect.width / 2 - bw / 2),
-            Math.max(margin, window.innerWidth - bw - margin)
-        );
+        const maxLeft = Math.max(vp.left + margin, vp.right - bw - margin);
+        const left = Math.min(Math.max(vp.left + margin, rect.left + rect.width / 2 - bw / 2), maxLeft);
         let placement: BubblePlacement = "bottom";
         let top = rect.bottom + gap;
-        if (top + bh > window.innerHeight - margin) {
+        if (top + bh > vp.bottom - margin) {
             placement = "top";
             top = rect.top - bh - gap;
-            if (top < margin) {
+            if (top < vp.top + margin) {
                 placement = "bottom";
-                top = Math.max(margin, window.innerHeight - bh - margin);
+                top = Math.max(vp.top + margin, vp.bottom - bh - margin);
             }
         }
+        top = Math.min(Math.max(vp.top + margin, top), Math.max(vp.top + margin, vp.bottom - bh - margin));
         bubble.dataset.placement = placement;
         bubble.style.left = `${Math.round(left)}px`;
         bubble.style.top = `${Math.round(top)}px`;
@@ -152,6 +156,8 @@ export function createNativeTaskActionExtension(
         window.clearTimeout(current.timer);
         window.removeEventListener("scroll", current.reposition, true);
         window.removeEventListener("resize", current.reposition);
+        current.releaseViewport?.();
+        current.releaseViewport = null;
         current.bubble.remove();
         current.wrapper.classList.remove("is-confirming");
         current.button.classList.remove("is-confirming");
@@ -178,6 +184,7 @@ export function createNativeTaskActionExtension(
             timer,
             bubble,
             reposition,
+            releaseViewport: null,
             ...dom
         };
         dom.wrapper.classList.add("is-confirming");
@@ -186,6 +193,8 @@ export function createNativeTaskActionExtension(
         bubble.style.visibility = "";
         window.addEventListener("scroll", reposition, true);
         window.addEventListener("resize", reposition);
+        const doc = bubble.ownerDocument || document;
+        armed.releaseViewport = acquireViewportSync(doc, doc.defaultView || window, reposition);
     };
 
     const handleUnlinkedClick = (lineNumber: number, dom: NativeTaskActionDom) => {

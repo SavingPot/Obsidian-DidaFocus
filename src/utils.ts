@@ -3,6 +3,7 @@ import { formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, transl
 import { INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME } from "./types";
 import { layerManager } from "./layerManager";
 export { ensureTaskCompletedTime, formatCompletedTime, normalizeRemoteCompletedTime } from "./taskCompletion";
+export { ensureFocusedElementVisible, getMobileBottomInset, getVisibleViewport } from "./viewport";
 
 export function debounce<T extends (...args: any[]) => any>(
     func: T,

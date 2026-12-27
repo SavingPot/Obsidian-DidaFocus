@@ -181,4 +181,36 @@ const backdropEl = body.children[0] as FakeElement;
 backdropEl.dispatch("touchstart", { preventDefault() { } });
 assert.equal(body.children.length, 0, "tapping the overlay should close the popup");
 
+
+// 可视视口缩小（手机键盘弹出）时重定位浮层而不是关闭
+const visualViewportListeners = new Map<string, Set<unknown>>();
+const visualViewport = {
+    width: 400,
+    height: 600,
+    offsetTop: 0,
+    offsetLeft: 0,
+    scale: 1,
+    addEventListener(type: string, listener: unknown) {
+        if (!visualViewportListeners.has(type)) visualViewportListeners.set(type, new Set());
+        visualViewportListeners.get(type)!.add(listener);
+    },
+    removeEventListener(type: string, listener: unknown) {
+        visualViewportListeners.get(type)?.delete(listener);
+    }
+};
+(globalThis as any).window.visualViewport = visualViewport;
+const keyboardPopup = new ScopedPopup(null, scope as any);
+keyboardPopup.open(container => container.createDiv("calendar-content"));
+assert.ok(keyboardPopup.container);
+visualViewport.height = 320;
+for (const listener of visualViewportListeners.get("resize") || []) (listener as () => void)();
+assert.ok(keyboardPopup.container, "visual viewport shrink should not close the schedule popup");
+assert.equal(keyboardPopup.container!.styles.maxHeight, "304px", "popup height should follow the visible viewport");
+keyboardPopup.close();
+assert.equal(body.children.length, 0);
+assert.equal(visualViewportListeners.get("resize")?.size || 0, 0, "visualViewport listeners should be removed after close");
+assert.equal(windowListeners.get("resize")?.size || 0, 0, "window resize listeners should be removed after close");
+delete (globalThis as any).window.visualViewport;
+
 console.log("Task schedule popup tests passed");
+

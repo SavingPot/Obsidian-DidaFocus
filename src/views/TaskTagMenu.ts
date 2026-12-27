@@ -2,7 +2,8 @@ import { Platform, setTooltip } from "obsidian";
 import type DidaFocusPlugin from "../main";
 import type { MessageKey, MessageParams } from "../i18n";
 import { setIconElement } from "../utils";
-import { LAYER_Z, LayerHandle, layerManager } from "../layerManager";
+import { getVisibleViewport } from "../viewport";
+import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
 import { applyTagHue, getTagColorClass } from "../tagColor";
 
 export interface TaskTagMenuAnchor {
@@ -66,7 +67,8 @@ export class TaskTagMenu {
     }
 
     open(): void {
-        const root = document.body.createDiv("dida-task-context-menu dida-task-tag-menu");
+        const doc = this.options.anchorEl?.ownerDocument || document;
+        const root = doc.body.createDiv("dida-task-context-menu dida-task-tag-menu");
         root.setAttribute("role", "dialog");
         this.rootEl = root;
 
@@ -129,7 +131,7 @@ export class TaskTagMenu {
         this.position(root);
         // 外部点按 / 滚动 / 缩放 / Esc 统一交给浮层管理器；
         // 点触发按钮（anchorEl）算层内，交给按钮自己的 click 开关。
-        this.layer = layerManager.open({
+        this.layer = layerManagerFor(doc).open({
             kind: "menu",
             name: "task-tag-menu",
             zIndex: LAYER_Z.menu,
@@ -139,7 +141,13 @@ export class TaskTagMenu {
             escape: "dismiss",
             escapePreventDefault: true,
             scroll: "dismiss",
-            resize: "dismiss",
+            shouldIgnoreScroll: () => {
+                const active = this.rootEl?.ownerDocument?.activeElement as HTMLElement | null;
+                return !!(active && this.rootEl && this.rootEl.contains(active));
+            },
+            resize: () => {
+                if (this.rootEl) this.position(this.rootEl);
+            },
             onDismiss: () => this.close()
         });
         this.inputEl.focus({ preventScroll: true });
@@ -300,34 +308,40 @@ export class TaskTagMenu {
     // ---------------------------------------------------------------- layout
 
     private position(root: HTMLElement): void {
+        const doc = root.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const vp = getVisibleViewport(doc, win);
         const margin = 8;
+        root.style.maxHeight = `${Math.max(160, Math.floor(vp.height - margin * 2))}px`;
         const rect = root.getBoundingClientRect();
+        const maxLeft = Math.max(vp.left + margin, vp.right - rect.width - margin);
         // 手机端默认居中展示（类似弹窗）；平板仍按触发位置展开。
         if (Platform.isPhone && this.options.centerOnPhone !== false) {
-            root.style.left = `${Math.max(margin, (window.innerWidth - rect.width) / 2)}px`;
-            root.style.top = `${Math.max(margin, (window.innerHeight - rect.height) / 2)}px`;
+            const left = vp.left + Math.max(margin, (vp.width - rect.width) / 2);
+            const top = vp.top + Math.max(margin, (vp.height - rect.height) / 2);
+            root.style.left = `${Math.max(vp.left + margin, left)}px`;
+            root.style.top = `${Math.max(vp.top + margin, top)}px`;
             return;
         }
         const anchor = this.options.anchorRect;
         let left = this.options.align === "right" ? anchor.right - rect.width : anchor.left;
-        if (left + rect.width > window.innerWidth - margin) {
-            left = window.innerWidth - rect.width - margin;
-        }
-        if (left < margin) left = margin;
+        left = Math.min(Math.max(vp.left + margin, left), maxLeft);
         let top: number;
         if (this.options.verticalAlign === "top") {
-            top = Math.max(margin, anchor.top);
-            if (top + rect.height > window.innerHeight - margin) {
-                top = Math.max(margin, window.innerHeight - rect.height - margin);
+            top = Math.max(vp.top + margin, anchor.top);
+            if (top + rect.height > vp.bottom - margin) {
+                top = Math.max(vp.top + margin, vp.bottom - rect.height - margin);
             }
         } else {
             top = anchor.bottom + 6;
-            if (top + rect.height > window.innerHeight - margin) {
-                top = Math.max(margin, anchor.top - rect.height - 6);
+            if (top + rect.height > vp.bottom - margin) {
+                top = Math.max(vp.top + margin, anchor.top - rect.height - 6);
             }
         }
-        root.style.left = `${Math.max(margin, left)}px`;
-        root.style.top = `${Math.max(margin, top)}px`;
+        const maxTop = Math.max(vp.top + margin, vp.bottom - rect.height - margin);
+        top = Math.min(Math.max(vp.top + margin, top), maxTop);
+        root.style.left = `${Math.max(vp.left + margin, left)}px`;
+        root.style.top = `${Math.max(vp.top + margin, top)}px`;
     }
 
 }

@@ -3,8 +3,9 @@ import { RRuleParser } from "../core/RRuleParser";
 import { nextMonday, startOfDay } from "../dateUtils";
 import DidaFocusPlugin from "../main";
 import { DatePickerModal } from "../modals/DatePickerModal";
-import { shiftTaskScheduleDates } from "../taskSchedule";
+import { createQuickDateScheduleValue, shiftTaskScheduleDates } from "../taskSchedule";
 import { parseTaskLine, tasksRepeatToRRule } from "../taskLineFormat";
+import { getVisibleViewport } from "../viewport";
 import { TaskMenuBase } from "./TaskMenuBase";
 
 type QuickDateKind = "today" | "tomorrow" | "dayAfterTomorrow" | "nextWeek" | "clear";
@@ -153,22 +154,22 @@ export class TaskActionMenu extends TaskMenuBase {
     /** 手机端行内操作菜单固定在屏幕中间（不再贴着编辑器顶部）。 */
     private placeMobileActionMenuSheet(root: HTMLElement): void {
         const margin = 8;
-        const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 0;
-        const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+        const vp = getVisibleViewport(root.ownerDocument, window);
         const anchorRect = this.getMobileSheetAnchor()?.getBoundingClientRect() || null;
-        const maxWidth = Math.max(200, viewportWidth - margin * 2);
+        const maxWidth = Math.max(160, vp.width - margin * 2);
         const width = Math.min(Math.max(anchorRect?.width || maxWidth, 200), maxWidth);
-        const left = Math.max(margin, Math.round((viewportWidth - width) / 2));
-        const maxHeight = Math.max(200, viewportHeight - margin * 2);
+        const maxLeft = Math.max(vp.left + margin, vp.right - margin - width);
+        const left = Math.min(Math.max(vp.left + margin, Math.round(vp.left + (vp.width - width) / 2)), maxLeft);
+        const maxHeight = Math.max(160, vp.height - margin * 2);
         root.style.width = `${Math.round(width)}px`;
         root.style.left = `${left}px`;
         root.style.maxHeight = `${maxHeight}px`;
         const measuredHeight = root.getBoundingClientRect().height;
         const height = measuredHeight > 0 ? Math.min(measuredHeight, maxHeight) : 0;
         const top = height > 0
-            ? Math.max(margin, Math.round((viewportHeight - height) / 2))
-            : margin;
-        root.style.top = `${top}px`;
+            ? vp.top + Math.max(margin, Math.round((vp.height - height) / 2))
+            : vp.top + margin;
+        root.style.top = `${Math.min(top, Math.max(vp.top + margin, vp.bottom - margin - Math.min(height || 0, maxHeight)))}px`;
         root.style.removeProperty("bottom");
     }
 
@@ -238,9 +239,10 @@ export class TaskActionMenu extends TaskMenuBase {
             });
 
             const margin = 10;
+            const vp = getVisibleViewport(this.menuElement.ownerDocument || document, window);
             const anchorRect = this.getAnchorRect();
-            const fallbackLeft = Math.max(margin, window.innerWidth / 2 - 120);
-            const fallbackTop = Math.max(margin, window.innerHeight / 2 - 120);
+            const fallbackLeft = Math.max(vp.left + margin, vp.left + vp.width / 2 - 120);
+            const fallbackTop = Math.max(vp.top + margin, vp.top + vp.height / 2 - 120);
             const anchorLeft = anchorRect?.left ?? fallbackLeft;
             const anchorTop = anchorRect?.top ?? fallbackTop;
             const anchorBottom = anchorRect?.bottom ?? fallbackTop + 22;
@@ -253,11 +255,11 @@ export class TaskActionMenu extends TaskMenuBase {
             const popupRect = this.menuElement.getBoundingClientRect();
             let nextLeft = anchorLeft;
             let nextTop = anchorBottom + 6;
-            if (nextTop + popupRect.height > window.innerHeight - margin) nextTop = anchorTop - popupRect.height - 6;
-            if (nextTop < margin) nextTop = margin;
-            if (nextTop + popupRect.height > window.innerHeight - margin) nextTop = Math.max(margin, window.innerHeight - popupRect.height - margin);
-            if (nextLeft + popupRect.width > window.innerWidth - margin) nextLeft = window.innerWidth - popupRect.width - margin;
-            if (nextLeft < margin) nextLeft = margin;
+            if (nextTop + popupRect.height > vp.bottom - margin) nextTop = anchorTop - popupRect.height - 6;
+            if (nextTop < vp.top + margin) nextTop = vp.top + margin;
+            if (nextTop + popupRect.height > vp.bottom - margin) nextTop = Math.max(vp.top + margin, vp.bottom - popupRect.height - margin);
+            if (nextLeft + popupRect.width > vp.right - margin) nextLeft = vp.right - popupRect.width - margin;
+            if (nextLeft < vp.left + margin) nextLeft = vp.left + margin;
 
             this.menuElement.setCssStyles({
                 left: `${Math.round(nextLeft)}px`,
@@ -506,12 +508,13 @@ export class TaskActionMenu extends TaskMenuBase {
             this.onAction("date", { startDate: null, dueDate: null, isAllDay: false, repeatFlag: null });
             return;
         }
-        this.onAction("date", {
-            startDate: null,
-            dueDate: this.resolveQuickDate(kind),
-            isAllDay: true,
+        const keepTimePoint = this.plugin.settings.keepTimeOnQuickDateChange !== false;
+        this.onAction("date", createQuickDateScheduleValue({
+            startDate: parsed?.startDate ?? null,
+            dueDate: parsed?.dueDate ?? null,
+            isAllDay: parsed?.isAllDay,
             repeatFlag
-        });
+        }, this.resolveQuickDate(kind), keepTimePoint));
     }
 
     private postponeOneDay(): void {

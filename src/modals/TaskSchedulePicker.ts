@@ -1,12 +1,14 @@
 import { App, Platform, setTooltip } from "obsidian";
 import DidaFocusPlugin from "../main";
 import { setIconElement, translateRepeatFlag, attachBackdropDismiss } from "../utils";
-import { LAYER_Z, LayerHandle, layerManager } from "../layerManager";
+import { getVisibleViewport } from "../viewport";
+import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
 import { formatMonthDay, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, translateDefault, weekdayDate } from "../i18n";
 import { renderScheduleCalendar } from "./ScheduleCalendar";
 import {
     clearTaskSchedule,
     createTaskScheduleState,
+    findNearestScheduleTimeOption,
     getScheduleTimeOptions,
     setTaskScheduleAllDay,
     setTaskScheduleEndDate,
@@ -22,12 +24,20 @@ import {
     taskScheduleStateToValue
 } from "../taskSchedule";
 import { CompactRepeatSettings } from "./CompactRepeatSettings";
+import { getTimeGridDay } from "../timeGrid";
+import { createTaskReminder, describeReminder, getReminderPresetOptions, normalizeTaskReminders, parseReminderTriggerInfo } from "../taskReminders";
+import type { ReminderPreset } from "../taskReminders";
+import type { TaskReminder } from "../taskReminders";
 
 export interface TaskSchedulePickerOptions extends TaskScheduleStateOptions {
     dateOnly?: boolean;
     plugin?: DidaFocusPlugin | null;
     /** 允许以「未设置日期」状态打开（目前用于日期筛选为「不限」时的新建任务弹窗）。 */
     allowUnscheduled?: boolean;
+    /** 显示「提醒」行（需要宿主支持把 reminders 写回任务）。 */
+    showReminders?: boolean;
+    /** 任务已有的提醒，用于回填提醒行。 */
+    reminders?: TaskReminder[];
 }
 
 export interface TaskScheduleActions {
@@ -39,7 +49,7 @@ export interface TaskScheduleActions {
     clearSubmits?: boolean;
 }
 
-type PickerPopoverKind = "calendar" | "time";
+type PickerPopoverKind = "calendar" | "time" | "reminder";
 
 export class ScopedPopup {
     static activePopup: ScopedPopup | null = null;
@@ -69,8 +79,9 @@ export class ScopedPopup {
     open(render: (container: HTMLElement) => void): void {
         ScopedPopup.activePopup?.close();
         ScopedPopup.activePopup = this;
-        if (this.withOverlay) this.overlay = document.body.createDiv("dida-calendar-overlay dida-schedule-popup-layer");
-        this.container = document.body.createDiv(`dida-calendar-popup dida-schedule-popup-layer ${this.extraClass}`.trim());
+        const doc = this.triggerElement?.ownerDocument || this.scopeElement?.ownerDocument || document;
+        if (this.withOverlay) this.overlay = doc.body.createDiv("dida-calendar-overlay dida-schedule-popup-layer");
+        this.container = doc.body.createDiv(`dida-calendar-popup dida-schedule-popup-layer ${this.extraClass}`.trim());
         try {
             render(this.container);
             this.position();
@@ -80,7 +91,7 @@ export class ScopedPopup {
             // 整层（遮罩 + 容器）登记到浮层管理器：外部点按 / Esc / 滚动 / 缩放 /
             // 窗口失焦 / 页面隐藏都由管理器统一派发；内部嵌套的日期/时间浮层、
             // 重复设置面板是更高层，点在它们里面不会误关本层。
-            this.layer = layerManager.open({
+            this.layer = layerManagerFor(doc).open({
                 kind: "picker",
                 name: "schedule-picker",
                 zIndex: LAYER_Z.picker,
@@ -102,7 +113,8 @@ export class ScopedPopup {
     private getScopeRect(): DOMRect {
         const explicit = this.scopeElement;
         const inferred = this.triggerElement?.closest(".workspace-leaf-content, .dida-timeline-custom-window, .modal") as HTMLElement | null;
-        return (explicit || inferred)?.getBoundingClientRect() || new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        const win = (explicit || inferred)?.ownerDocument?.defaultView || window;
+        return (explicit || inferred)?.getBoundingClientRect() || new DOMRect(0, 0, win.innerWidth, win.innerHeight);
     }
 
     position(): void {
@@ -111,9 +123,23 @@ export class ScopedPopup {
         // 会把浮层甩到宿主左上角；已经定位过的浮层保持原地不动。
         if (this.triggerElement && !this.triggerElement.isConnected && this.container.style.left) return;
         const scope = this.getScopeRect();
+        const doc = this.container.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const vp = getVisibleViewport(doc, win);
+        const visibleLeft = Math.max(scope.left, vp.left);
+        const visibleTop = Math.max(scope.top, vp.top);
+        const visibleRight = Math.min(scope.right, vp.right);
+        const visibleBottom = Math.min(scope.bottom, vp.bottom);
+        const hasVisibleRect = visibleRight > visibleLeft && visibleBottom > visibleTop;
+        const areaLeft = hasVisibleRect ? visibleLeft : vp.left;
+        const areaTop = hasVisibleRect ? visibleTop : vp.top;
+        const areaRight = hasVisibleRect ? visibleRight : vp.right;
+        const areaBottom = hasVisibleRect ? visibleBottom : vp.bottom;
+        const areaWidth = Math.max(0, areaRight - areaLeft);
+        const areaHeight = Math.max(0, areaBottom - areaTop);
         this.container.setCssStyles({
-            maxWidth: `${Math.max(240, scope.width - 16)}px`,
-            maxHeight: `${Math.max(240, scope.height - 16)}px`
+            maxWidth: `${Math.max(160, areaWidth - 16)}px`,
+            maxHeight: `${Math.max(120, areaHeight - 16)}px`
         });
         if (this.overlay) {
             this.overlay.setCssStyles({
@@ -126,16 +152,16 @@ export class ScopedPopup {
 
         const popup = this.container.getBoundingClientRect();
         const margin = 8;
-        let left = scope.left + Math.max(margin, (scope.width - popup.width) / 2);
-        let top = scope.top + Math.max(margin, (scope.height - popup.height) / 2);
+        let left = areaLeft + Math.max(margin, (areaWidth - popup.width) / 2);
+        let top = areaTop + Math.max(margin, (areaHeight - popup.height) / 2);
         if (this.triggerElement) {
             const trigger = this.triggerElement.getBoundingClientRect();
             left = trigger.right - popup.width;
             top = trigger.bottom + 6;
-            if (top + popup.height > scope.bottom - margin) top = trigger.top - popup.height - 6;
+            if (top + popup.height > areaBottom - margin) top = trigger.top - popup.height - 6;
         }
-        left = Math.max(scope.left + margin, Math.min(left, scope.right - popup.width - margin));
-        top = Math.max(scope.top + margin, Math.min(top, scope.bottom - popup.height - margin));
+        left = Math.max(areaLeft + margin, Math.min(left, areaRight - popup.width - margin));
+        top = Math.max(areaTop + margin, Math.min(top, areaBottom - popup.height - margin));
         this.container.setCssStyles({ left: `${left}px`, top: `${top}px` });
     }
 
@@ -189,6 +215,13 @@ export class TaskSchedulePicker {
     dateTimeLabel: HTMLElement | null = null;
     dateTimeClearButton: HTMLElement | null = null;
     repeatClearButton: HTMLElement | null = null;
+    /** 提醒行：点开多选浮层；只有宿主显式开启时才渲染。 */
+    showReminders: boolean;
+    reminderRow: HTMLButtonElement | null = null;
+    reminderLabel: HTMLElement | null = null;
+    reminderClearButton: HTMLElement | null = null;
+    /** 用户是否在本次选择器里改动过提醒；改动过就按用户结果原样提交，不再自动补全。 */
+    private remindersTouched = false;
     private unsubscribeChinaHolidays: (() => void) | null = null;
 
     constructor(app: App, options: TaskSchedulePickerOptions) {
@@ -196,6 +229,8 @@ export class TaskSchedulePicker {
         this.plugin = options.plugin || null;
         this.state = createTaskScheduleState(options);
         this.dateOnly = options.dateOnly === true;
+        this.showReminders = options.showReminders === true && !this.dateOnly;
+        if (this.showReminders) this.state.reminders = normalizeTaskReminders(options.reminders);
         if (this.dateOnly) {
             this.state.isAllDay = true;
             this.state.mode = "date";
@@ -213,6 +248,12 @@ export class TaskSchedulePicker {
 
     private getLanguage(): ResolvedLanguage {
         return this.plugin ? this.plugin.getUiLanguage() : "en";
+    }
+
+    /** 「今天」按日视图的逻辑日计算（早于 timeBlockStartHour 时算前一天）。 */
+    private getLogicalToday(): Date {
+        const startHour = this.plugin?.settings?.timeBlockStartHour || 0;
+        return getTimeGridDay(new Date(), startHour);
     }
 
     render(container: HTMLElement): void {
@@ -371,6 +412,130 @@ export class TaskSchedulePicker {
         this.dateTimeRow.disabled = !this.state.isScheduled;
     }
 
+    /** 提醒行文案：没有提醒显示「提醒」，单条显示具体档位，多条显示数量。 */
+    private updateReminderVisuals(): void {
+        if (!this.reminderRow) return;
+        const reminders = this.state.reminders;
+        if (this.reminderLabel) {
+            this.reminderLabel.textContent = reminders.length === 0
+                ? this.t("reminder.title")
+                : reminders.length === 1
+                    ? describeReminder(reminders[0], { isAllDay: this.state.isAllDay, translate: (key, params) => this.t(key, params) })
+                    : this.t("reminder.count", { count: reminders.length });
+        }
+        this.reminderRow.toggleClass("is-set", reminders.length > 0);
+        this.reminderClearButton?.toggleClass("is-visible", reminders.length > 0);
+        this.reminderRow.disabled = !this.state.isScheduled;
+    }
+
+    private getReminderPresets(): ReminderPreset[] {
+        const isRange = this.state.mode === "range";
+        const presets = getReminderPresetOptions(this.state.isAllDay, isRange).slice();
+        // 远端 / 历史数据里不在预设档位里的提醒（例如 RELATED=END 的提前提醒）也列出来，方便取消。
+        for (const reminder of this.state.reminders) {
+            const info = parseReminderTriggerInfo(reminder.trigger);
+            if (!info) continue;
+            if (!presets.some(preset => preset.offsetMs === info.offsetMs && preset.relatedEnd === info.relatedEnd)) {
+                presets.unshift({ offsetMs: info.offsetMs, relatedEnd: info.relatedEnd });
+            }
+        }
+        return presets;
+    }
+
+    private hasReminderPreset(preset: ReminderPreset): boolean {
+        return this.state.reminders.some(reminder => {
+            const info = parseReminderTriggerInfo(reminder.trigger);
+            return !!info && info.offsetMs === preset.offsetMs && info.relatedEnd === preset.relatedEnd;
+        });
+    }
+
+    private toggleReminderPreset(preset: ReminderPreset, popover: HTMLElement): void {
+        if (this.hasReminderPreset(preset)) {
+            this.state.reminders = this.state.reminders.filter(reminder => {
+                const info = parseReminderTriggerInfo(reminder.trigger);
+                return !info || info.offsetMs !== preset.offsetMs || info.relatedEnd !== preset.relatedEnd;
+            });
+        } else {
+            this.state.reminders = this.state.reminders.concat(createTaskReminder(preset.offsetMs, preset.relatedEnd));
+        }
+        this.remindersTouched = true;
+        this.updateReminderVisuals();
+        this.renderReminderList(popover);
+    }
+
+    private renderReminderList(popover: HTMLElement): void {
+        popover.empty();
+        const list = popover.createDiv("dida-schedule-time-list dida-schedule-reminder-list");
+        for (const preset of this.getReminderPresets()) {
+            const reminder = createTaskReminder(preset.offsetMs, preset.relatedEnd);
+            const item = list.createEl("button", { cls: "dida-schedule-time-item" });
+            item.createSpan({
+                cls: "dida-schedule-time-item-label",
+                text: describeReminder(reminder, { isAllDay: this.state.isAllDay, translate: (key, params) => this.t(key, params) })
+            });
+            if (this.hasReminderPreset(preset)) {
+                item.addClass("is-selected");
+                const check = item.createSpan({ cls: "dida-schedule-time-item-check" });
+                setIconElement(check, "check");
+            }
+            item.onclick = () => this.toggleReminderPreset(preset, popover);
+        }
+        if (this.state.reminders.length > 0) {
+            const clearRow = list.createEl("button", { cls: "dida-schedule-time-item dida-schedule-reminder-clear" });
+            clearRow.createSpan({ cls: "dida-schedule-time-item-label", text: this.t("schedule.clearReminder") });
+            clearRow.onclick = () => {
+                this.state.reminders = [];
+                this.remindersTouched = true;
+                this.updateReminderVisuals();
+                this.renderReminderList(popover);
+            };
+        }
+        if (!this.state.isAllDay) {
+            const customRow = list.createDiv({ cls: "dida-schedule-reminder-custom" });
+            const input = customRow.createEl("input", {
+                cls: "dida-schedule-reminder-custom-input",
+                attr: {
+                    type: "text",
+                    inputmode: "numeric",
+                    placeholder: this.t("reminder.customPlaceholder"),
+                    "aria-label": this.t("reminder.customPlaceholder")
+                }
+            });
+            const addButton = customRow.createEl("button", {
+                text: this.t("reminder.customAdd"),
+                cls: "dida-schedule-reminder-custom-add"
+            });
+            const addCustom = () => {
+                const minutes = Math.round(Number(input.value));
+                if (!Number.isFinite(minutes) || minutes <= 0) {
+                    input.focus();
+                    return;
+                }
+                const preset: ReminderPreset = { offsetMs: -minutes * 60 * 1000, relatedEnd: false };
+                if (!this.hasReminderPreset(preset)) {
+                    this.state.reminders = this.state.reminders.concat(createTaskReminder(preset.offsetMs, false));
+                }
+                this.remindersTouched = true;
+                this.updateReminderVisuals();
+                this.renderReminderList(popover);
+            };
+            addButton.onclick = addCustom;
+            input.addEventListener("keydown", event => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                addCustom();
+            });
+        }
+    }
+
+    private openReminderPopover(anchor: HTMLButtonElement): void {
+        if (this.activeFieldButton === anchor) {
+            this.closePopover();
+            return;
+        }
+        this.openPopover(anchor, "dida-schedule-time-popover dida-schedule-reminder-popover", "reminder", popover => this.renderReminderList(popover));
+    }
+
     /** 重复按钮的文案：显示具体规则（每日 / 每周三 / 法定工作日…），没有规则时显示「重复」。 */
     private getRepeatLabel(): string {
         const flag = this.state.repeatFlag;
@@ -420,6 +585,7 @@ export class TaskSchedulePicker {
         }
         this.updateRepeatVisuals();
         this.updateDateTimeVisuals();
+        this.updateReminderVisuals();
         this.renderCalendar();
     }
 
@@ -448,7 +614,8 @@ export class TaskSchedulePicker {
             onShowToday: () => this.showTodayMonth(),
             onQuickSelect: (date) => this.selectQuickDay(date),
             repeatFlag: this.state.repeatFlag,
-            repeatAnchor: this.state.endDate
+            repeatAnchor: this.state.endDate,
+            today: this.getLogicalToday()
         });
     }
 
@@ -485,7 +652,7 @@ export class TaskSchedulePicker {
     }
 
     private showTodayMonth(): void {
-        this.selectQuickDay(new Date());
+        this.selectQuickDay(this.getLogicalToday());
     }
 
     private toggleTimePopover(anchor: HTMLButtonElement, which: "start" | "end"): void {
@@ -512,22 +679,18 @@ export class TaskSchedulePicker {
      */
     private openPopover(anchor: HTMLButtonElement, className: string, kind: PickerPopoverKind, build: (popover: HTMLElement) => void): void {
         this.closePopover();
-        const popover = document.body.createDiv(className);
+        const doc = anchor.ownerDocument || document;
+        const popover = doc.body.createDiv(className);
         this.popoverEl = popover;
         this.popoverKind = kind;
         this.activeFieldButton = anchor;
         anchor.addClass("is-active");
         build(popover);
         this.positionPopover(anchor, kind);
-        if (kind === "time") {
-            const list = popover.querySelector<HTMLElement>(".dida-schedule-time-list");
-            const selectedItem = popover.querySelector<HTMLElement>(".dida-schedule-time-item.is-selected");
-            if (list && selectedItem) list.scrollTop = Math.max(0, selectedItem.offsetTop - 6);
-        }
 
         // 浮层单独一层（z 略高于宿主选择器）：点锚点按钮不自动关闭（交给按钮 click 开关），
         // 点浮层外 / Esc / 滚动 / 缩放 / 失焦 / 页面隐藏由浮层管理器统一派发。
-        this.popoverLayer = layerManager.open({
+        this.popoverLayer = layerManagerFor(doc).open({
             kind: "pickerPopover",
             name: `schedule-${kind}-popover`,
             zIndex: LAYER_Z.pickerPopover,
@@ -536,7 +699,16 @@ export class TaskSchedulePicker {
             outsidePointer: "dismiss",
             escape: "dismiss",
             scroll: "dismiss",
-            resize: "dismiss",
+            shouldIgnoreScroll: () => {
+                const active = doc.activeElement as HTMLElement | null;
+                const popover = this.popoverEl;
+                return !!(active && popover && popover.contains(active));
+            },
+            resize: () => {
+                if (this.activeFieldButton && this.popoverKind) {
+                    this.positionPopover(this.activeFieldButton, this.popoverKind);
+                }
+            },
             closeOnWindowBlur: true,
             closeOnVisibilityHidden: true,
             onDismiss: () => this.closePopover()
@@ -546,18 +718,30 @@ export class TaskSchedulePicker {
     private positionPopover(anchor: HTMLButtonElement, kind: PickerPopoverKind): void {
         const popover = this.popoverEl;
         if (!popover) return;
+        const doc = popover.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const vp = getVisibleViewport(doc, win);
         const margin = 8;
         const rect = anchor.getBoundingClientRect();
+        const availableWidth = Math.max(120, vp.width - margin * 2);
         const width = kind === "calendar"
-            ? Math.min(280, window.innerWidth - margin * 2)
-            : Math.min(Math.max(rect.width, 120), window.innerWidth - margin * 2);
-        popover.setCssStyles({ width: `${width}px` });
-        const height = popover.offsetHeight || (kind === "calendar" ? 300 : 280);
-        const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+            ? Math.min(280, availableWidth)
+            : Math.min(Math.max(rect.width, 120), availableWidth);
+        const maxHeight = Math.max(120, Math.floor(vp.height - margin * 2));
+        popover.setCssStyles({
+            width: `${width}px`,
+            maxHeight: `${maxHeight}px`,
+            overflowY: kind === "calendar" ? "auto" : ""
+        });
+        const height = Math.min(popover.offsetHeight || (kind === "calendar" ? 300 : 280), maxHeight);
+        const maxLeft = Math.max(vp.left + margin, vp.right - width - margin);
+        const left = Math.min(Math.max(vp.left + margin, rect.left), maxLeft);
         let top = rect.bottom + 6;
-        if (top + height > window.innerHeight - margin) {
-            top = Math.max(margin, rect.top - height - 6);
+        if (top + height > vp.bottom - margin) {
+            const above = rect.top - height - 6;
+            top = above >= vp.top + margin ? above : Math.max(vp.top + margin, vp.bottom - margin - height);
         }
+        top = Math.max(vp.top + margin, Math.min(top, Math.max(vp.top + margin, vp.bottom - margin - height)));
         popover.setCssStyles({ left: `${left}px`, top: `${top}px` });
     }
 
@@ -603,6 +787,7 @@ export class TaskSchedulePicker {
         const timeOptions = getScheduleTimeOptions(startHour, limit >= 1440);
         for (const minutes of timeOptions) {
             const item = list.createEl("button", { cls: "dida-schedule-time-item" });
+            item.dataset.minutes = String(minutes);
             item.createSpan({ cls: "dida-schedule-time-item-label", text: this.formatTime(minutes) });
             // 日期模式下「全天」= 不设置具体时刻：只有一个勾，且全天时整个列表都不勾。
             const selected = this.state.mode === "date"
@@ -619,6 +804,23 @@ export class TaskSchedulePicker {
                 this.closePopover();
             };
         }
+        // 打开时定位到已选时刻附近：15:24 这类不在 15 分钟刻度上的时间也要滚过去，
+        // 不能只在存在精确命中的列表项时才滚动。
+        if (this.state.mode !== "date" || !this.state.isAllDay) {
+            this.scrollTimeListToMinutes(list, current);
+        }
+    }
+
+    /** 把时刻列表滚到离目标分钟最近的一项（精确时刻不在刻度上时取最近的刻度）。 */
+    private scrollTimeListToMinutes(list: HTMLElement, minutes: number): void {
+        const items = Array.from(list.querySelectorAll<HTMLElement>(".dida-schedule-time-item"));
+        const offsets = items
+            .map(item => Number(item.dataset.minutes))
+            .filter(value => Number.isFinite(value));
+        const target = findNearestScheduleTimeOption(offsets, minutes);
+        if (target === null) return;
+        const targetItem = items.find(item => Number(item.dataset.minutes) === target);
+        if (targetItem) list.scrollTop = Math.max(0, targetItem.offsetTop - 6);
     }
 
     private createScheduleClearButton(row: HTMLButtonElement, labelKey: MessageKey, onClear: () => void): HTMLElement {
@@ -661,6 +863,15 @@ export class TaskSchedulePicker {
         this.closePopover();
     }
 
+    /** 提交值：用户动过提醒时显式带上；没动过则留 undefined，交给自动提醒设置补齐。 */
+    private buildSubmitValue(): TaskScheduleValue {
+        const value = taskScheduleStateToValue(this.state);
+        if (this.showReminders && this.remindersTouched) {
+            value.reminders = this.state.reminders.slice();
+        }
+        return value;
+    }
+
     renderActions(container: HTMLElement, actions: TaskScheduleActions): void {
         const footer = container.createDiv("dida-calendar-buttons dida-task-schedule-actions");
 
@@ -682,6 +893,28 @@ export class TaskSchedulePicker {
             else this.openTimePopover(timeRow, "end");
         };
         this.updateDateTimeVisuals();
+
+        // 提醒：与滴答原版一致，放在「时间」和「重复」之间，点开多选浮层（可同时保留多条）。
+        if (this.showReminders) {
+            const reminderRow = footer.createEl("button", { cls: "dida-task-schedule-repeat-row dida-task-schedule-reminder-row" });
+            const reminderIcon = reminderRow.createSpan({ cls: "dida-task-schedule-repeat-icon" });
+            setIconElement(reminderIcon, "bell");
+            this.reminderLabel = reminderRow.createSpan({ cls: "dida-task-schedule-repeat-label" });
+            const reminderChevron = reminderRow.createSpan({ cls: "dida-task-schedule-repeat-chevron" });
+            setIconElement(reminderChevron, "chevron-right");
+            this.reminderClearButton = this.createScheduleClearButton(reminderRow, "schedule.clearReminder", () => {
+                this.state.reminders = [];
+                this.remindersTouched = true;
+                this.closePopover();
+                this.updateReminderVisuals();
+            });
+            this.reminderRow = reminderRow;
+            reminderRow.onclick = () => {
+                if (!this.state.isScheduled) return;
+                this.openReminderPopover(reminderRow);
+            };
+            this.updateReminderVisuals();
+        }
 
         // 重复：整行按钮（左图标 + 文案 + 右箭头）
         const repeatRow = footer.createEl("button", { cls: "dida-task-schedule-repeat-row" });
@@ -710,12 +943,13 @@ export class TaskSchedulePicker {
         const clearButton = mainRow.createEl("button", { text: this.t("schedule.clear"), cls: "dida-task-schedule-clear" });
         clearButton.onclick = async () => {
             clearTaskSchedule(this.state);
+            if (this.showReminders) this.remindersTouched = true;
             this.updateVisibility();
             if (!actions.clearSubmits) return;
             // 点清除即清空并生效（与点主按钮提交清空后的值等价），不再要求二次确认。
             clearButton.disabled = true;
             try {
-                const result = await actions.onSubmit(taskScheduleStateToValue(this.state));
+                const result = await actions.onSubmit(this.buildSubmitValue());
                 if (result === false) clearButton.disabled = false;
             } catch (error) {
                 clearButton.disabled = false;
@@ -726,7 +960,7 @@ export class TaskSchedulePicker {
         primary.onclick = async () => {
             primary.disabled = true;
             try {
-                const result = await actions.onSubmit(taskScheduleStateToValue(this.state));
+                const result = await actions.onSubmit(this.buildSubmitValue());
                 if (result === false) primary.disabled = false;
             } catch (error) {
                 primary.disabled = false;

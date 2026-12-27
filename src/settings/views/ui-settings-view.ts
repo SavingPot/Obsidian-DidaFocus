@@ -6,6 +6,9 @@ import { DEFAULT_INBOX_COLOR, normalizeProjectColor } from "../../projectColor";
 import { normalizeCalendarColorMode } from "../../calendarColor";
 import { MessageKey, MessageParams } from "../../i18n";
 import { TASK_DATE_FILTER_LABEL_KEYS, TASK_DATE_FILTER_TAB_VALUES, TaskDateFilterTabValue } from "../../taskDateFilter";
+import { normalizeDidaTaskSortMode } from "../../taskTree";
+import { requestSystemNotificationPermission } from "../../managers/ReminderNotifier";
+import { playReminderSound, stopReminderSoundLoop } from "../../reminderSound";
 import { AbstractSettingsView } from "./abstract-settings-view";
 
 export class UISettingsView extends AbstractSettingsView {
@@ -57,6 +60,10 @@ export class UISettingsView extends AbstractSettingsView {
             this.plugin.settings.autoSelectTaskTitleOnOpen = value;
             await this.plugin.saveSettings();
         }));
+        new Setting(taskListSection).setName(t("settings.views.keepTimeOnQuickDate.name")).setDesc(t("settings.views.keepTimeOnQuickDate.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.keepTimeOnQuickDateChange !== false).onChange(async value => {
+            this.plugin.settings.keepTimeOnQuickDateChange = value;
+            await this.plugin.saveSettings();
+        }));
         new Setting(taskListSection).setName(t("settings.views.composerStyleDesktop.name")).setDesc(t("settings.views.composerStyleDesktop.desc")).addDropdown(dropdown => dropdown
             .addOption("compact", t("settings.views.composerStyle.compact"))
             .addOption("detailed", t("settings.views.composerStyle.detailed"))
@@ -75,6 +82,19 @@ export class UISettingsView extends AbstractSettingsView {
                 await this.plugin.saveSettings();
                 this.plugin.refreshTaskView();
             }));
+        new Setting(taskListSection)
+            .setName(t("settings.views.taskSortMode.name"))
+            .setDesc(t("settings.views.taskSortMode.desc"))
+            .addDropdown(dropdown => dropdown
+                .addOption("schedule", t("taskView.sortMode.schedule"))
+                .addOption("created", t("taskView.sortMode.created"))
+                .addOption("priority", t("taskView.sortMode.priority"))
+                .setValue(normalizeDidaTaskSortMode(this.plugin.settings.taskSortMode))
+                .onChange(async value => {
+                    this.plugin.settings.taskSortMode = normalizeDidaTaskSortMode(value);
+                    await this.plugin.saveSettings();
+                    this.plugin.refreshTaskView();
+                }));
         new Setting(taskListSection).setName(t("settings.views.hideAllDayTimeRange.name")).setDesc(t("settings.views.hideAllDayTimeRange.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.hideAllDayTimeRange === true).onChange(async value => {
             this.plugin.settings.hideAllDayTimeRange = value;
             await this.plugin.saveSettings();
@@ -161,6 +181,116 @@ export class UISettingsView extends AbstractSettingsView {
                         inboxColorPicker?.setValue(DEFAULT_INBOX_COLOR);
                     });
             });
+
+        const reminderSection = this.addSection(containerEl, t("settings.views.reminderHeading"), { open: false });
+        new Setting(reminderSection)
+            .setName(t("settings.views.enableObsidianReminders.name"))
+            .setDesc(t("settings.views.enableObsidianReminders.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.enableObsidianReminders === true)
+                .onChange(async value => {
+                    this.plugin.settings.enableObsidianReminders = value;
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.reminderSound.name"))
+            .setDesc(t("settings.views.reminderSound.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.reminderSoundEnabled !== false)
+                .onChange(async value => {
+                    this.plugin.settings.reminderSoundEnabled = value;
+                    if (!value) stopReminderSoundLoop();
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.reminderSoundVolume.name"))
+            .setDesc(t("settings.views.reminderSoundVolume.desc"))
+            .addSlider(slider => slider
+                .setLimits(0, 300, 10)
+                .setValue(this.plugin.settings.reminderSoundVolume ?? 150)
+                .setDynamicTooltip()
+                .onChange(async value => {
+                    this.plugin.settings.reminderSoundVolume = value;
+                    if (value <= 0) stopReminderSoundLoop();
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.reminderSoundLoop.name"))
+            .setDesc(t("settings.views.reminderSoundLoop.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.reminderSoundLoopUntilDismissed === true)
+                .onChange(async value => {
+                    this.plugin.settings.reminderSoundLoopUntilDismissed = value;
+                    if (!value) stopReminderSoundLoop();
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.reminderSoundPreset.name"))
+            .setDesc(t("settings.views.reminderSoundPreset.desc"))
+            .addDropdown(dropdown => dropdown
+                .addOption("chime", t("settings.views.reminderSoundPreset.chime"))
+                .addOption("beep", t("settings.views.reminderSoundPreset.beep"))
+                .addOption("alarm", t("settings.views.reminderSoundPreset.alarm"))
+                .addOption("custom", t("settings.views.reminderSoundPreset.custom"))
+                .setValue(this.plugin.settings.reminderSoundPreset || "alarm")
+                .onChange(async value => {
+                    this.plugin.settings.reminderSoundPreset = value as any;
+                    await this.plugin.saveSettings();
+                }))
+            .addExtraButton(button => button
+                .setIcon("play")
+                .setTooltip(t("settings.views.reminderSoundPreset.preview"))
+                .onClick(() => playReminderSound(this.plugin.app, {
+                    ...this.plugin.settings,
+                    reminderSoundEnabled: true
+                })));
+        new Setting(reminderSection)
+            .setName(t("settings.views.reminderSoundPath.name"))
+            .setDesc(t("settings.views.reminderSoundPath.desc"))
+            .addText(text => text
+                .setPlaceholder(t("settings.views.reminderSoundPath.placeholder"))
+                .setValue(this.plugin.settings.reminderSoundPath || "")
+                .onChange(async value => {
+                    this.plugin.settings.reminderSoundPath = value.trim();
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.reminderSystemNotification.name"))
+            .setDesc(t("settings.views.reminderSystemNotification.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.reminderSystemNotificationEnabled === true)
+                .onChange(async value => {
+                    this.plugin.settings.reminderSystemNotificationEnabled = value;
+                    if (value) await requestSystemNotificationPermission();
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.autoReminderOnPointTime.name"))
+            .setDesc(t("settings.views.autoReminderOnPointTime.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.autoReminderOnPointTime === true)
+                .onChange(async value => {
+                    this.plugin.settings.autoReminderOnPointTime = value;
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.autoReminderOnRangeStart.name"))
+            .setDesc(t("settings.views.autoReminderOnRangeStart.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.autoReminderOnRangeStart === true)
+                .onChange(async value => {
+                    this.plugin.settings.autoReminderOnRangeStart = value;
+                    await this.plugin.saveSettings();
+                }));
+        new Setting(reminderSection)
+            .setName(t("settings.views.autoReminderOnRangeEnd.name"))
+            .setDesc(t("settings.views.autoReminderOnRangeEnd.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.autoReminderOnRangeEnd === true)
+                .onChange(async value => {
+                    this.plugin.settings.autoReminderOnRangeEnd = value;
+                    await this.plugin.saveSettings();
+                }));
 
         const dateDisplaySection = this.addSection(containerEl, t("settings.views.dateDisplayHeading"), { open: false });
         new Setting(dateDisplaySection).setName(t("settings.views.relativeDateStyle.name")).setDesc(t("settings.views.relativeDateStyle.desc")).addDropdown(dropdown => dropdown

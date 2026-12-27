@@ -8,7 +8,7 @@ import { DatePickerModal } from "../modals/DatePickerModal";
 import { hasExplicitSchedule } from "../modals/datePickerSchedule";
 import { DeleteConfirmModal } from "../modals/DeleteConfirmModal";
 import { TaskParentPickerModal } from "../modals/TaskParentPickerModal";
-import { shiftTaskScheduleDates, TaskScheduleValue } from "../taskSchedule";
+import { createQuickDateScheduleValue, shiftTaskScheduleDates, TaskScheduleValue } from "../taskSchedule";
 import { TaskTagMenu, collectExistingTags } from "./TaskTagMenu";
 import { TaskMenuBase, addProjectMenuItems } from "./TaskMenuBase";
 import type DidaFocusPlugin from "../main";
@@ -105,7 +105,7 @@ export class TaskContextMenu extends TaskMenuBase {
     }
 
     openAt(event: MouseEvent): void {
-        const root = this.createRoot("dida-task-context-menu");
+        const root = this.createRoot("dida-task-context-menu", this.resolveTaskItem());
 
         if (this.view.selection.isTaskSelectionActive()) {
             this.renderSelectionMenu(root);
@@ -371,12 +371,10 @@ export class TaskContextMenu extends TaskMenuBase {
                 return;
             }
             const date = this.resolveQuickDate(kind);
-            await this.view.selection.applyScheduleToSelectedTasks((task) => ({
-                startDate: null,
-                dueDate: new Date(date),
-                isAllDay: true,
-                repeatFlag: task.repeatFlag || null
-            }));
+            const keepTimePoint = this.view.plugin.settings.keepTimeOnQuickDateChange !== false;
+            await this.view.selection.applyScheduleToSelectedTasks((task) =>
+                createQuickDateScheduleValue(task, date, keepTimePoint)
+            );
             return;
         }
 
@@ -390,7 +388,9 @@ export class TaskContextMenu extends TaskMenuBase {
         }
 
         const date = this.resolveQuickDate(kind);
-        await this.view.updateTaskSchedule(index, { startDate: null, dueDate: date, isAllDay: true, repeatFlag: this.task.repeatFlag || null });
+        const liveTask = this.view.plugin.settings.tasks[index] || this.task;
+        const keepTimePoint = this.view.plugin.settings.keepTimeOnQuickDateChange !== false;
+        await this.view.updateTaskSchedule(index, createQuickDateScheduleValue(liveTask, date, keepTimePoint));
     }
 
     /** 右键菜单：只把任务日期往后推一天，保留具体时间点；多选时逐项处理已设置时间的任务。 */
@@ -620,6 +620,7 @@ export class TaskContextMenu extends TaskMenuBase {
             plugin: this.view.plugin,
             anchorRect: anchorRect || { left: 0, right: 0, top: 0, bottom: 0 },
             verticalAlign: "top",
+            anchorEl: this.taskItem,
             initialTags: task.tags || [],
             existingTags: collectExistingTags(this.view.plugin),
             onChange: (tags) => void applyTags(tags),
@@ -672,6 +673,7 @@ export class TaskContextMenu extends TaskMenuBase {
             plugin: this.view.plugin,
             anchorRect: anchorRect || { left: 0, right: 0, top: 0, bottom: 0 },
             verticalAlign: "top",
+            anchorEl: this.taskItem,
             initialTags: initial,
             existingTags: collectExistingTags(this.view.plugin),
             onChange: (tags) => void applyTags(tags),

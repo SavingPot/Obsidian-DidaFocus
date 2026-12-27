@@ -1,5 +1,7 @@
 import type { TaskScheduleValue } from "./taskSchedule";
 import type { DidaTask } from "./types";
+import { resolveTaskRemindersForSchedule } from "./taskReminders";
+import type { AutoReminderSettings } from "./taskReminders";
 
 /**
  * 任务宿主（任务列表 / 详情浮层 / 时间线 / 象限 / 笔记内嵌块）共用的落库动作。
@@ -11,13 +13,15 @@ import type { DidaTask } from "./types";
  */
 export interface TaskScheduleValueHost {
     formatDidaDateTime(date: Date): string;
+    /** 自动提醒设置；不传时不做任何自动补全。 */
+    settings?: AutoReminderSettings;
 }
 
 export interface TaskHostPlugin extends TaskScheduleValueHost {
     settings: {
         tasks: DidaTask[];
         accessToken?: string;
-    };
+    } & AutoReminderSettings;
     saveSettings(): Promise<void>;
     updateTaskInDidaList(task: DidaTask): Promise<unknown>;
 }
@@ -37,6 +41,8 @@ export function applyTaskScheduleValueToTask(
         task.dueDate = null as any;
         task.isAllDay = false;
         task.repeatFlag = undefined;
+        // 没有到期时间的提醒没有意义，清空时一并移除。
+        task.reminders = [];
     } else {
         const start = value.startDate ? new Date(value.startDate) : null;
         const due = new Date(value.dueDate as Date);
@@ -53,6 +59,7 @@ export function applyTaskScheduleValueToTask(
         task.dueDate = host.formatDidaDateTime(due);
         task.isAllDay = value.isAllDay;
         task.repeatFlag = value.repeatFlag || undefined;
+        task.reminders = resolveTaskRemindersForSchedule(value, task.reminders, host.settings);
     }
 
     task.updatedAt = new Date().toISOString();

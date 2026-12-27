@@ -4,6 +4,7 @@ import { translateDefault } from "../i18n";
 import { ScopedPopup, TaskSchedulePicker } from "./TaskSchedulePicker";
 import { TaskScheduleValue } from "../taskSchedule";
 import { DatePickerModalInitialSchedule, hasExplicitSchedule, resolveDatePickerInitialSchedule } from "./datePickerSchedule";
+import { resolveTaskRemindersForSchedule } from "../taskReminders";
 
 export class DatePickerModal {
     app: App;
@@ -57,7 +58,9 @@ export class DatePickerModal {
                 isAllDay: this.dateOnly ? true : (hasExplicitSchedule(pickerSchedule) && typeof pickerSchedule?.isAllDay === "boolean" ? pickerSchedule.isAllDay : true),
                 repeatFlag: pickerSchedule?.repeatFlag || null,
                 isScheduled: hasTaskSchedule || !!fallbackCurrentSchedule,
-                dateOnly: this.dateOnly
+                dateOnly: this.dateOnly,
+                showReminders: !!task && !this.dateOnly,
+                reminders: task?.reminders as any
             });
             picker.render(container);
             this.popup.addDisposer(() => picker.dispose());
@@ -66,6 +69,10 @@ export class DatePickerModal {
                 onCancel: () => this.close(),
                 clearSubmits: true,
                 onSubmit: async value => {
+                    if (this.plugin) {
+                        const liveTask = this.taskIndex !== null ? this.plugin.settings.tasks[this.taskIndex] : null;
+                        value.reminders = resolveTaskRemindersForSchedule(value, liveTask?.reminders, this.plugin.settings);
+                    }
                     await this.onDateSelect(value);
                     this.close();
                 }

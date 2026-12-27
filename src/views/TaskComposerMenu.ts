@@ -155,6 +155,7 @@ export class TaskComposerMenu extends TaskMenuBase {
         new TaskTagMenu({
             plugin: this.options.plugin,
             anchorRect: rect,
+            anchorEl: anchor,
             initialTags: initial,
             existingTags: collectExistingTags(this.options.plugin),
             onChange: (tags) => {
