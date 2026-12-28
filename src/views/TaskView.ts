@@ -4848,12 +4848,83 @@ export class TaskViewSurface extends Component {
         let draftMode: "range" | "point" | null = null;
         let tempTask: HTMLElement | null = null;
         let timeLabel: HTMLElement | null = null;
+        let priorityBtn: HTMLButtonElement | null = null;
+        let draftCheckbox: HTMLInputElement | null = null;
         let titleInput: HTMLElement | null = null;
+        let draftPriority = 0;
+        let draftPriorityMenu: TaskComposerMenu | null = null;
         let draftStartMins = 0;
         let draftEndMins = TIME_GRID_STEP_MINUTES;
         let removeDraftListeners: (() => void) | null = null;
         let draftColumn = 0;
         let suppressSyntheticGridMouseUntil = 0;
+
+        const getDraftPriorityLabel = (priority: number) => {
+            switch (priority) {
+                case 5: return this.t("taskContextMenu.priorityHigh");
+                case 3: return this.t("taskContextMenu.priorityMedium");
+                case 1: return this.t("taskContextMenu.priorityLow");
+                default: return this.t("taskContextMenu.priorityNone");
+            }
+        };
+
+        const updateDraftPriorityButton = () => {
+            if (priorityBtn) {
+                priorityBtn.removeClass("is-priority-high", "is-priority-medium", "is-priority-low", "is-priority-none");
+                priorityBtn.addClass(draftPriority === 5
+                    ? "is-priority-high"
+                    : draftPriority === 3
+                        ? "is-priority-medium"
+                        : draftPriority === 1
+                            ? "is-priority-low"
+                            : "is-priority-none");
+                setTooltip(priorityBtn, `${this.t("taskContextMenu.priority")}: ${getDraftPriorityLabel(draftPriority)}`);
+            }
+            if (draftCheckbox) applyTaskPriorityClass(draftCheckbox, draftPriority);
+            if (tempTask) {
+                tempTask.setCssStyles({ backgroundColor: this.getTaskColor({ priority: draftPriority }) });
+            }
+        };
+
+        const closeDraftPriorityMenu = () => {
+            const menu = draftPriorityMenu;
+            draftPriorityMenu = null;
+            menu?.close();
+        };
+
+        const openDraftPriorityMenu = () => {
+            if (!priorityBtn) return;
+            if (draftPriorityMenu) {
+                closeDraftPriorityMenu();
+                return;
+            }
+            const anchor = priorityBtn;
+            const menu = new TaskComposerMenu({
+                plugin: this.plugin,
+                anchor,
+                projects: [],
+                sections: { priority: true, project: false, tags: false },
+                getPriority: () => draftPriority,
+                onPriorityChange: (priority) => {
+                    draftPriority = priority;
+                    updateDraftPriorityButton();
+                },
+                getProjectId: () => "inbox",
+                onProjectChange: () => { },
+                getTags: () => [],
+                onTagsChange: () => { },
+                onClose: () => {
+                    if (draftPriorityMenu === menu) draftPriorityMenu = null;
+                    if (tempTask && tempTask.isConnected && titleInput) {
+                        try {
+                            titleInput.focus({ preventScroll: true });
+                        } catch (e) { }
+                    }
+                }
+            });
+            draftPriorityMenu = menu;
+            menu.open();
+        };
 
         const cleanup = () => {
             if (removeDraftListeners) {
@@ -4861,15 +4932,22 @@ export class TaskViewSurface extends Component {
                 removeDraftListeners = null;
                 detach();
             }
+            const menu = draftPriorityMenu;
+            draftPriorityMenu = null;
             if (tempTask && tempTask.parentElement) tempTask.remove();
             tempTask = null;
             timeLabel = null;
+            priorityBtn = null;
+            draftCheckbox = null;
             titleInput = null;
             draftMode = null;
+            draftPriority = 0;
             this.gestures.hideTimeDropGuides();
+            menu?.close();
         };
 
         const createDraftElement = () => {
+            draftPriority = 0;
             tempTask = grid.createDiv("dida-time-block-task dida-time-block-temp");
             tempTask.setCssStyles({
                 position: "absolute",
@@ -4885,8 +4963,19 @@ export class TaskViewSurface extends Component {
             const contentDiv = tempTask.createDiv("dida-time-block-task-content");
             const cb = contentDiv.createEl("input", { type: "checkbox" });
             cb.disabled = true;
+            draftCheckbox = cb;
 
             timeLabel = contentDiv.createDiv("dida-time-block-task-time");
+            priorityBtn = contentDiv.createEl("button", { cls: "dida-time-block-draft-priority" });
+            priorityBtn.type = "button";
+            setIconElement(priorityBtn, "flag");
+            priorityBtn.onclick = (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openDraftPriorityMenu();
+            };
+            updateDraftPriorityButton();
+
             titleInput = tempTask.createDiv("dida-time-block-task-title");
             titleInput.contentEditable = "true";
             titleInput.dataset.placeholder = this.t("taskView.timeBlockDraftPlaceholder");
@@ -4928,7 +5017,7 @@ export class TaskViewSurface extends Component {
                         dueDate: eDate.toISOString(),
                         isAllDay: false,
                         kind: "TEXT",
-                        priority: 0,
+                        priority: draftPriority,
                         reminders: reminders.length > 0 ? reminders : undefined,
                         timeZone: this.plugin.getUserTimeZone(),
                         isFloating: false
@@ -5005,6 +5094,7 @@ export class TaskViewSurface extends Component {
 
             this.gestures.attachBlockDrag(block, {
                 allow: (target, event) => {
+                    if (target && typeof target.closest === "function" && target.closest("input, button")) return false;
                     if (titleInput && (target === titleInput || titleInput.contains(target))) {
                         if (event.type === "touchstart") return true;
                         // 桌面端：未命名草稿整块都可拖动（点击松手后仍聚焦标题）；
@@ -5146,6 +5236,7 @@ export class TaskViewSurface extends Component {
                     const target = event.target as Node | null;
                     if (tempTask && target && tempTask.contains(target)) return;
                     const targetElement = event.target instanceof Element ? event.target : null;
+                    if (targetElement && targetElement.closest(".dida-task-composer-menu")) return;
                     if (targetElement && grid.contains(targetElement) && Date.now() < suppressSyntheticGridMouseUntil) {
                         event.stopPropagation();
                         return;

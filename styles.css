@@ -8117,6 +8117,59 @@ body.is-phone.is-floating-nav .dida-overflow-popover.is-mobile-sheet {
     }
 }
 
+/* 日视图新建任务草稿块时间旁的重要度按钮。 */
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    min-width: 18px;
+    min-height: 18px;
+    margin: 0 0 0 4px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    line-height: 1;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority:hover {
+    background: color-mix(in srgb, var(--text-normal) 12%, transparent);
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 1px;
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority svg {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 auto;
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority.is-priority-high {
+    color: var(--dida-color-danger);
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority.is-priority-medium {
+    color: var(--dida-color-warning);
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority.is-priority-low {
+    color: var(--dida-color-info);
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority.is-priority-none {
+    color: var(--text-muted);
+}
+
 /* ===== recent-tasks.css ===== */
 
 /* recent-tasks.css — 最近事项视图 */
