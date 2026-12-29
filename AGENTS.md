@@ -146,6 +146,7 @@
 - 提交信息 `type(scope): summary`（feat/fix/docs/chore…）。
 - 修改涉及多个独立逻辑点（如多个独立 bug、功能与文档调整）时，尽量拆成多个原子 commit，每个 commit 只做一件事、可单独理解与回滚，不要把互不相关的改动混在同一个 commit 里。
 - 提交前跑完 §5 验证；只暂存本次相关文件，不夹带无关改动。
+- **禁止不看工作区就 `git add -A` / `git add .`**：commit 前先检查 `git status` 和 diff，确认哪些是本次会话改的、哪些是人类开发者或其他 Agent 留下的未提交改动（尤其是同一文件里的混合改动，必要时用 `git add -p` 只挑本次 hunk，或用 stash 暂存后恢复，不能丢弃这些改动）。只暂存本次会话相关的改动，commit message 也必须根据本次会话实际改了什么来写，不能把工作区里其他人的 WIP 一起提交或混进描述。
 - 未经明确同意，不要 commit / push / 打 tag / 建 Release；用户说「合并」或「提 PR」即视为授权对应的 commit/push。
 
 ### 6.3 用户说「合并」（没提 PR）时
