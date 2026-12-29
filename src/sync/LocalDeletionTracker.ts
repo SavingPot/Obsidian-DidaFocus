@@ -10,8 +10,47 @@ interface LocalDeletionHost {
 export interface LinkedMarkdownTask {
     didaId: string;
     title: string;
+    /** `- [ ]` / `- [x]` 关联任务行的复选框状态；非复选框行（如被移动/改写的列表项）为空。 */
+    checkboxState?: " " | "x";
+    /** 行内是否带有标准的 Obsidian 完成日期（✅ YYYY-MM-DD），作为非复选框行的显式完成信号。 */
+    hasCompletionMarker?: boolean;
 }
 
+const DIDA_LINK_PATTERNS = [
+    /\[[^\]]*\]\(obsidian:\/\/dida-task\?[^)]*?didaId=([^)&\s]+)[^)]*\)/g,
+    /\[[^\]]*\]\(obsidian:\/\/dida-task\/([^)&\s]+)[^)]*\)/g
+];
+
+function extractLinkedDidaIds(line: string): string[] {
+    const ids: string[] = [];
+    for (const pattern of DIDA_LINK_PATTERNS) {
+        pattern.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = pattern.exec(line))) {
+            if (!match[1]) continue;
+            try {
+                ids.push(decodeURIComponent(match[1]));
+            } catch (e) {
+                ids.push(match[1]);
+            }
+        }
+    }
+    return ids;
+}
+
+function fallbackLinkedTitle(line: string): string {
+    return line
+        .replace(/\[[^\]]*\]\(obsidian:\/\/dida-task[^)]*\)/g, " ")
+        .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+/**
+ * 收集笔记里仍然存在的 Dida 关联（按 didaId 去重）。
+ * 注意：不能只认 `- [ ]` / `- [x]` 任务行 —— 外部插件可能把任务移动 / 改写成编号、项目符号
+ * 列表项或普通行（链接仍在行尾），只认任务行会把这种移动误判为「本地任务被删除」。
+ */
 export function collectLinkedTasksFromContent(content: string): LinkedMarkdownTask[] {
     const result: LinkedMarkdownTask[] = [];
     const seen = new Set<string>();
@@ -32,13 +71,25 @@ export function collectLinkedTasksFromContent(content: string): LinkedMarkdownTa
         }
         if (inFence) continue;
         const parsed = parseTaskLine(line);
-        if (!parsed || (parsed.checkbox !== " " && parsed.checkbox !== "x")) continue;
-        const fallbackLink = parsed.didaId ? null : line.match(/\[[^\]]*\]\(obsidian:\/\/dida-task\?didaId=([^)&\s]+)\)/);
-        const didaId = parsed.didaId || (fallbackLink ? decodeURIComponent(fallbackLink[1]) : null);
-        if (!didaId || seen.has(didaId)) continue;
-        seen.add(didaId);
-        const title = (parsed.title || "").replace(/\s*\[[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[^)]+\)\s*/, "").trim() || didaId;
-        result.push({ didaId, title });
+        const taskLine = !!parsed && (parsed.checkbox === " " || parsed.checkbox === "x");
+        const ids: string[] = [];
+        if (taskLine && parsed?.didaId) ids.push(parsed.didaId);
+        for (const id of extractLinkedDidaIds(line)) {
+            if (!ids.includes(id)) ids.push(id);
+        }
+        for (const didaId of ids) {
+            if (!didaId || seen.has(didaId)) continue;
+            seen.add(didaId);
+            const title = (taskLine && parsed?.didaId === didaId ? parsed?.title : "")
+                || fallbackLinkedTitle(line)
+                || didaId;
+            result.push({
+                didaId,
+                title,
+                checkboxState: taskLine && parsed?.didaId === didaId ? (parsed?.checkbox === "x" ? "x" : " ") : undefined,
+                hasCompletionMarker: /✅\s*\d{4}-\d{2}-\d{2}/.test(line)
+            });
+        }
     }
     return result;
 }
@@ -129,7 +180,7 @@ export class LocalDeletionTracker {
         for (const task of this.host.settings.tasks || []) {
             if (!task.didaId || !task.hasLink || !task.linkPath) continue;
             const key = `task:${task.didaId}`;
-            if (detached.has(key)) continue;
+            if (detached.has(key) || currentLinkIndex[task.didaId]) continue;
             const path = normalizePath(task.linkPath);
             const file = this.app.vault.getAbstractFileByPath(path);
             let reason: SyncDeletionCandidate["reason"] | null = null;

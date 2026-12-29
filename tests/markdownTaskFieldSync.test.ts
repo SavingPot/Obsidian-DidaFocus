@@ -294,6 +294,54 @@ async function run() {
         assert.equal(payloads[0].repeatFlag, "");
     }
 
+    // 9. 被外部插件改写成编号 / 项目符号列表项的关联行，修改标题仍能反向同步。
+    {
+        const { parseLinkedTaskLine } = require("../src/taskLineFormat");
+        const numbered = parseLinkedTaskLine(`1. 新标题 ${link("id9")} 📅 2026-06-10 🔴`);
+        assert.ok(numbered);
+        assert.equal(numbered.didaId, "id9");
+        assert.equal(numbered.title, "新标题");
+        assert.equal(numbered.priority, 5);
+        const bulletWithDoneDate = parseLinkedTaskLine(`- 已完成标题 ${link("id9")} ✅ 2026-06-10`);
+        assert.ok(bulletWithDoneDate);
+        assert.equal(bulletWithDoneDate.title, "已完成标题");
+
+        const DidaFocusPlugin = require("../src/main").default;
+        const plugin: any = new DidaFocusPlugin();
+        const remoteUpdates: any[] = [];
+        const task: any = {
+            id: "local-9",
+            didaId: "id9",
+            title: "旧标题",
+            projectId: "inbox",
+            status: 2,
+            priority: 0,
+            tags: []
+        };
+        plugin.settings = {
+            enableNativeTaskSync: true,
+            accessToken: "fake-access-token",
+            tasks: [task],
+            completedTasks: [{ didaId: "id9", title: "旧标题", status: 2 }]
+        };
+        plugin.refreshTaskView = () => { };
+        plugin.saveSettings = async () => { };
+        plugin.t = (key: string) => key;
+        plugin.updateTaskInDidaList = async (updated: any) => {
+            remoteUpdates.push(updated.title);
+        };
+        const line = `1. 新标题 ${link("id9")}`;
+        const editor = {
+            getCursor: () => ({ line: 0, ch: line.length }),
+            getLine: () => line
+        };
+        plugin.handleEditorChange(editor as any, {});
+        await new Promise(resolve => setTimeout(resolve, 700));
+        assert.equal(task.title, "新标题");
+        assert.equal(plugin.settings.completedTasks[0].title, "新标题");
+        assert.deepEqual(remoteUpdates, ["新标题"]);
+    }
+
     console.log("markdown task field sync tests passed");
 }
 

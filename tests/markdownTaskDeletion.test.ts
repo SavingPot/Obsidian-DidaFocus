@@ -232,6 +232,146 @@ async function run() {
         assert.equal(plugin.settings.syncDeletionCandidates.length, 0);
     }
 
+    // 8. 已完成任务被移到 DoneList 并改成编号 / 项目符号列表项后，链接仍在，不能判为已删除。
+    {
+        const env = makeApp({ "tasks.md": linkedLine("id9") });
+        const plugin = createPlugin(env, "delete", [makeTask("id9")]);
+        const deletedBefore = remoteDeleted.slice();
+        const file = await loadFile(plugin, env, "tasks.md");
+        env.contents.set(
+            "tasks.md",
+            "## TODO\n- [ ] normal\n\n## DoneList\n1. Task id9 [🔗Dida](obsidian://dida-task?didaId=id9) 📅 2026-12-29\n"
+        );
+        await plugin.updateDidaLinkIndexForFile(file);
+        assert.equal(plugin.settings.tasks.length, 1);
+        assert.equal(plugin.settings.syncDeletionCandidates.length, 0);
+        assert.equal(plugin.settings.nativeTaskLinkIndex["id9"].path, "tasks.md");
+        await plugin.localDeletionTracker.scan();
+        assert.equal(plugin.settings.syncDeletionCandidates.length, 0);
+        assert.equal(plugin.settings.tasks.length, 1);
+        assert.deepEqual(remoteDeleted, deletedBefore);
+    }
+
+    // 9. 任务行被移动到另一个文件（旧文件不再有链接，新文件里是非任务列表项）也不算删除。
+    {
+        const env = makeApp({ "a.md": linkedLine("id10") });
+        const plugin = createPlugin(env, "delete", [makeTask("id10")]);
+        const task = plugin.settings.tasks[0];
+        task.hasLink = true;
+        task.linkPath = "a.md";
+        await plugin.findFilesWithDidaId("id10");
+        env.contents.set("a.md", "- [ ] normal\n");
+        env.contents.set("b.md", "## DoneList\n- Task id10 [🔗Dida](obsidian://dida-task?didaId=id10)\n");
+        env.files.set("b.md", new MockTFile("b.md"));
+        await plugin.localDeletionTracker.scan();
+        assert.equal(plugin.settings.syncDeletionCandidates.length, 0);
+        assert.equal(plugin.settings.tasks.length, 1);
+        assert.equal(plugin.settings.nativeTaskLinkIndex["id10"].path, "b.md");
+    }
+
+    // 10. 勾选完成后即使行立刻被外部插件改写成编号列表，也要按勾选意图同步为已完成 / 未完成。
+    {
+        const env = makeApp({ "tasks.md": linkedLine("id11") });
+        const plugin = createPlugin(env, "keep", [makeTask("id11")]);
+        plugin.settings.enableNativeTaskSync = true;
+        plugin.updateTaskStatusDirectly = (task: any, status: number) => { task.status = status; };
+        plugin.toggleTaskInDidaList = async () => { };
+        plugin.scheduleMarkdownTaskFieldSync = () => { };
+        const task = plugin.settings.tasks[0];
+        const checkedEditor = {
+            getCursor: () => ({ line: 0, ch: 0 }),
+            getLine: () => "- [x] Task id11 [🔗Dida](obsidian://dida-task?didaId=id11)"
+        };
+        plugin.handleEditorChange(checkedEditor as any, {});
+        env.contents.set("tasks.md", "## DoneList\n1. Task id11 [🔗Dida](obsidian://dida-task?didaId=id11) ✅ 2026-12-29\n");
+        await new Promise(resolve => setTimeout(resolve, 350));
+        assert.equal(task.status, 2);
+        const uncheckedEditor = {
+            getCursor: () => ({ line: 0, ch: 0 }),
+            getLine: () => "- [ ] Task id11 [🔗Dida](obsidian://dida-task?didaId=id11)"
+        };
+        plugin.handleEditorChange(uncheckedEditor as any, {});
+        env.contents.set("tasks.md", "## DoneList\n1. Task id11 [🔗Dida](obsidian://dida-task?didaId=id11)\n");
+        await new Promise(resolve => setTimeout(resolve, 350));
+        assert.equal(task.status, 0);
+    }
+
+    // 11. 防抖窗口内勾选后立刻 Ctrl+Z 回到未勾选，不能被旧定时器反向标成已完成。
+    {
+        const env = makeApp({ "tasks.md": linkedLine("id12") });
+        const plugin = createPlugin(env, "keep", [makeTask("id12")]);
+        plugin.settings.enableNativeTaskSync = true;
+        plugin.updateTaskStatusDirectly = (task: any, status: number) => { task.status = status; };
+        plugin.toggleTaskInDidaList = async () => { };
+        plugin.scheduleMarkdownTaskFieldSync = () => { };
+        const task = plugin.settings.tasks[0];
+        const makeEditor = (line: string) => ({
+            getCursor: () => ({ line: 0, ch: 0 }),
+            getLine: () => line
+        });
+        plugin.handleEditorChange(makeEditor("- [x] Task id12 [🔗Dida](obsidian://dida-task?didaId=id12)") as any, {});
+        plugin.handleEditorChange(makeEditor("- [ ] Task id12 [🔗Dida](obsidian://dida-task?didaId=id12)") as any, {});
+        await new Promise(resolve => setTimeout(resolve, 350));
+        assert.equal(task.status, 0);
+    }
+
+    // 12. 光标不在被勾选任务行上（实时预览点击复选框）时，仍能从编辑器内容识别完成。
+    {
+        const env = makeApp({ "tasks.md": linkedLine("id13") });
+        const plugin = createPlugin(env, "keep", [makeTask("id13")]);
+        plugin.settings.enableNativeTaskSync = true;
+        plugin.updateTaskStatusDirectly = (task: any, status: number) => { task.status = status; };
+        plugin.toggleTaskInDidaList = async () => { };
+        plugin.scheduleMarkdownTaskFieldSync = () => { };
+        const task = plugin.settings.tasks[0];
+        const editor = {
+            getCursor: () => ({ line: 0, ch: 0 }),
+            getLine: () => "unrelated paragraph",
+            getValue: () => "unrelated paragraph\n\n## TODO\n- [x] Task id13 [🔗Dida](obsidian://dida-task?didaId=id13)\n"
+        };
+        plugin.handleEditorChange(editor as any, {});
+        await new Promise(resolve => setTimeout(resolve, 350));
+        assert.equal(task.status, 2);
+    }
+
+    // 13. 任务状态已由 DidaFocus 置为完成时，同一笔记里别处发生编辑（行仍是旧的 `- [ ]`）不能把它改回未完成。
+    {
+        const env = makeApp({ "tasks.md": linkedLine("id14") });
+        const plugin = createPlugin(env, "keep", [makeTask("id14")]);
+        plugin.settings.enableNativeTaskSync = true;
+        plugin.updateTaskStatusDirectly = (task: any, status: number) => { task.status = status; };
+        plugin.toggleTaskInDidaList = async () => { };
+        plugin.scheduleMarkdownTaskFieldSync = () => { };
+        const task = plugin.settings.tasks[0];
+        let content = "- [ ] Task id14 [🔗Dida](obsidian://dida-task?didaId=id14)\n";
+        const makeEditor = () => ({
+            getCursor: () => ({ line: 0, ch: 0 }),
+            getLine: () => content.split("\n")[0],
+            getValue: () => content
+        });
+        const info = { file: { path: "tasks.md" } };
+        // 文件打开时建立基线（Obsidian 不同回调里可能拿到不同 Editor 包装对象，基线必须按文件路径存）。
+        plugin.handleEditorChange(makeEditor() as any, info);
+        task.status = 2;
+        // 模拟 mover 联动在 DoneList 插入条目，触发同文件 editor-change，但原任务行仍是旧的未勾选文本。
+        content = "- [ ] Task id14 [🔗Dida](obsidian://dida-task?didaId=id14)\n\n## DoneList\n1. 【Dida】Task id14 <!-- dida:id14 -->\n";
+        plugin.handleEditorChange(makeEditor() as any, info);
+        await new Promise(resolve => setTimeout(resolve, 350));
+        assert.equal(task.status, 2);
+    }
+
+    // 14. 文件修改同步必须优先读取打开编辑器的实时内容，而不是可能滞后的磁盘文件。
+    {
+        const env = makeApp({ "tasks.md": "- [ ] stale [🔗Dida](obsidian://dida-task?didaId=id15)\n" });
+        const plugin = createPlugin(env, "keep", [makeTask("id15")]);
+        plugin.app.workspace = {
+            getActiveViewOfType: () => ({ file: { path: "tasks.md" }, editor: { getValue: () => "1. live [🔗Dida](obsidian://dida-task?didaId=id15)" } }),
+            getLeavesOfType: () => []
+        };
+        assert.equal(plugin.getOpenMarkdownEditorContent("tasks.md"), "1. live [🔗Dida](obsidian://dida-task?didaId=id15)");
+        assert.equal(plugin.getOpenMarkdownEditorContent("other.md"), null);
+    }
+
     console.log("markdown task deletion tests passed");
 }
 

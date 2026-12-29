@@ -142,6 +142,25 @@ export function parseTaskLine(line: string): ParsedTaskLine | null {
     return { quotePrefix, indent, checkbox, title, didaId, startDate, dueDate, isAllDay, priority, repeatFlag, disconnected, projectName, tags, hasTagsSection };
 }
 
+/**
+ * 解析带 Dida 链接的行，兼容被外部插件改写后的编号 / 项目符号列表项（如 `1. 标题 [🔗Dida](...)`）。
+ * 这类行没有复选框，仅用于字段（标题 / 日期 / 优先级等）反向同步，不用于状态判断。
+ */
+export function parseLinkedTaskLine(line: string): ParsedTaskLine | null {
+    const parsed = parseTaskLine(line);
+    if (parsed?.didaId) return parsed;
+    if (!line || !line.includes("obsidian://dida-task")) return null;
+    const listMatch = line.match(/^((?:(?:[ \t]*>[ \t]?))*)([ \t]*)(?:[-*+]|\d+[.)])\s+(.*)$/);
+    if (!listMatch) return null;
+    const body = (listMatch[3] || "")
+        .replace(/✅\s*\d{4}-\d{2}-\d{2}/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    if (!body.includes("obsidian://dida-task")) return null;
+    const synthesized = parseTaskLine(`${listMatch[1] || ""}${listMatch[2] || ""}- [ ] ${body}`);
+    return synthesized?.didaId ? synthesized : null;
+}
+
 export function formatTaskLine(line: string, metadata: TaskLineMetadata, untitledLabel: string = "无标题任务"): string {
     const parsed = parseTaskLine(line);
     if (!parsed) return line;
