@@ -1,0 +1,220 @@
+/* 右下角常驻提醒卡片（不自动关闭）；宽度 180%，纵向层次参考桌面通知。 */
+.dida-reminder-stack {
+    --dida-reminder-width: min(576px, calc(100vw - 32px));
+    position: fixed;
+    right: 20px;
+    bottom: calc(20px + var(--dida-viewport-bottom-inset, 0px));
+    z-index: 980;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--dida-space-10);
+    max-height: calc(var(--dida-viewport-height, 100vh) - 40px);
+    overflow-y: auto;
+    pointer-events: none;
+}
+
+.dida-reminder-stack .dida-reminder-card {
+    pointer-events: auto;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dida-space-10);
+    width: var(--dida-reminder-width);
+    max-width: 100%;
+    padding: var(--dida-space-16) var(--dida-space-20);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 14px;
+    background: var(--background-primary);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+    box-sizing: border-box;
+    overflow: hidden;
+    animation: dida-reminder-card-in 0.2s ease-out;
+}
+
+/* 左侧强调色细条：贴合卡片圆角 */
+.dida-reminder-stack .dida-reminder-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--interactive-accent);
+}
+
+.dida-reminder-stack .dida-reminder-card-header {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-12);
+    min-height: 36px;
+}
+
+.dida-reminder-stack .dida-reminder-card-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--interactive-accent) 11%, transparent);
+    color: var(--interactive-accent);
+}
+
+.dida-reminder-stack .dida-reminder-card-icon svg {
+    width: 19px;
+    height: 19px;
+}
+
+.dida-reminder-stack .dida-reminder-card-kicker {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+}
+
+.dida-reminder-stack .dida-reminder-card-body {
+    min-width: 0;
+    /* 与顶部小标题左对齐，形成通知式的层次 */
+    padding-left: calc(36px + var(--dida-space-12));
+}
+
+.dida-reminder-stack .dida-reminder-card-title {
+    color: var(--text-normal);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.dida-reminder-stack .dida-reminder-card-detail {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-4);
+    margin-top: var(--dida-space-6);
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.dida-reminder-stack .dida-reminder-card-detail-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    color: var(--text-faint);
+}
+
+.dida-reminder-stack .dida-reminder-card-detail-icon svg {
+    width: 12px;
+    height: 12px;
+}
+
+.dida-reminder-stack .dida-reminder-card .dida-reminder-card-close {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-faint);
+    box-shadow: none;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dida-reminder-stack .dida-reminder-card .dida-reminder-card-close:hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
+}
+
+.dida-reminder-stack .dida-reminder-card .dida-reminder-card-close svg {
+    width: 16px;
+    height: 16px;
+}
+
+@keyframes dida-reminder-card-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.985);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* 小屏：贴边全宽，内部尺寸再收一档 */
+@media (max-width: 760px) {
+    .dida-reminder-stack {
+        --dida-reminder-width: calc(100vw - 24px);
+        right: 12px;
+        bottom: 12px;
+        left: 12px;
+        align-items: stretch;
+    }
+
+    .dida-reminder-stack .dida-reminder-card {
+        gap: var(--dida-space-8);
+        padding: var(--dida-space-12) var(--dida-space-16);
+    }
+
+    .dida-reminder-stack .dida-reminder-card-header {
+        min-height: 34px;
+        gap: var(--dida-space-10);
+    }
+
+    .dida-reminder-stack .dida-reminder-card-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+    }
+
+    .dida-reminder-stack .dida-reminder-card-icon svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    .dida-reminder-stack .dida-reminder-card-body {
+        padding-left: calc(34px + var(--dida-space-10));
+    }
+
+    .dida-reminder-stack .dida-reminder-card-title {
+        font-size: 17px;
+    }
+
+    .dida-reminder-stack .dida-reminder-card-detail {
+        font-size: 12px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dida-reminder-stack .dida-reminder-card {
+        animation: none;
+    }
+}
+
+/* 手机端提醒卡片避开底部导航栏 */
+body.is-phone .dida-reminder-stack {
+    bottom: calc(12px + var(--dida-viewport-bottom-inset, var(--navbar-height, 0px)));
+    max-height: calc(var(--dida-viewport-height, 100vh) - 24px);
+}
+
+body.is-phone.is-floating-nav .dida-reminder-stack {
+    bottom: calc(12px + var(--dida-viewport-bottom-inset, calc(var(--navbar-height, 0px) + var(--navbar-bottom-offset, 0px))));
+    max-height: calc(var(--dida-viewport-height, 100vh) - 24px);
+}

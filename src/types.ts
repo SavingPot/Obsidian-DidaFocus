@@ -1,5 +1,6 @@
 import { DEFAULT_INBOX_COLOR } from "./projectColor";
 import type { ChinaHolidayCache } from "./chinaHolidays";
+import type { TaskReminder } from "./taskReminders";
 
 export interface DidaSubTask {
     id: string;
@@ -66,6 +67,9 @@ export interface DidaTask {
     deletedAt?: string;    // 进入本地回收站的时间
     deletedFrom?: "local" | "remote"; // 删除来源：插件内删除 / 云端已不存在
 }
+
+/** 任务列表排列方式：按时间安排 / 按创建时间 / 按重要度。 */
+export type DidaTaskSortMode = "schedule" | "created" | "priority";
 
 export type DidaNoteSyncStatus = "synced" | "conflict" | "error" | "missing";
 export type DidaNoteSyncRunSource = "manual" | "auto" | "recovery";
@@ -178,6 +182,7 @@ export interface TaskScheduleInput {
     dueDate?: string | null;
     isAllDay: boolean;
     repeatFlag?: string | null;
+    reminders?: TaskReminder[];
 }
 
 export interface PendingPlacementOperationPayload {
@@ -390,6 +395,12 @@ export interface DidaFocusSettings {
 
     enableNativeTaskSync: boolean;
     enableIndentedSubtasks: boolean;
+    /** 笔记中带双向链接的任务被删除时的处理方式：同步删除 / 保留 / 询问。 */
+    markdownLinkedTaskDeletion?: "delete" | "keep" | "ask";
+    /** 拖任务到笔记写入 Markdown 时是否在末尾自动换行一次（默认开启）。 */
+    dragTaskToNoteAddNewline?: boolean;
+    /** Markdown 中的关联任务是否按 DidaFocus 风格显示（日期/优先级/标签等 chip）；默认开启，只影响显示。 */
+    enableMarkdownTaskDidaStyle?: boolean;
 
     completionSoundEnabled: boolean;
     completionSoundPath: string;
@@ -436,8 +447,12 @@ export interface DidaFocusSettings {
     inboxColorOverride?: string;
     /** 是否显示收集箱颜色（只有开启才应用 inboxColorOverride） */
     showInboxColor?: boolean;
+    /** 任务列表排列方式（默认按时间安排）。 */
+    taskSortMode?: DidaTaskSortMode;
     /** 打开任务详情时自动全选标题（移动端不生效） */
     autoSelectTaskTitleOnOpen?: boolean;
+    /** 右键菜单快捷改日期（今天/明天/后天/下周）时保留单点时间任务的时间点 */
+    keepTimeOnQuickDateChange?: boolean;
     /** 电脑端创建任务输入框样式：简略（矮行 + 图标）或详细（展开后显示日期/优先级/分类/标签） */
     taskComposerStyleDesktop?: "compact" | "detailed";
     /** 移动端创建任务输入框样式 */
@@ -447,6 +462,28 @@ export interface DidaFocusSettings {
     hideAllDayTimeRange?: boolean;
     showQuickDateFilters?: boolean;
     includeOverdueInTodayFilter?: boolean;
+    /** 在 Obsidian 内也触发提醒（滴答自身提醒不受影响）。 */
+    enableObsidianReminders?: boolean;
+    /** 提醒时播放声音。 */
+    reminderSoundEnabled?: boolean;
+    /** 提醒音效：柔和铃声 / 清亮提示音 / 三连提醒音 / 自定义音频文件。 */
+    reminderSoundPreset?: "chime" | "beep" | "alarm" | "custom";
+    /** 提醒音量（百分比，默认 150；范围 0–300）。 */
+    reminderSoundVolume?: number;
+    /** 提醒音循环播放，直到点击提醒卡片关闭；默认关闭。 */
+    reminderSoundLoopUntilDismissed?: boolean;
+    /** 自定义提醒音效文件（vault 内路径）；为空或找不到时回退到默认铃声。 */
+    reminderSoundPath?: string;
+    /** 提醒时同时发送系统通知（桌面端支持时）。 */
+    reminderSystemNotificationEnabled?: boolean;
+    /** 设置「日期 + 时间点」时自动添加准时提醒。 */
+    autoReminderOnPointTime?: boolean;
+    /** 设置「时间段」时自动添加开始（准时）提醒。 */
+    autoReminderOnRangeStart?: boolean;
+    /** 设置「时间段」时自动添加结束提醒。 */
+    autoReminderOnRangeEnd?: boolean;
+    /** 已触发过的本地提醒（key → 触发时间戳），重启后避免重复弹同一条提醒。 */
+    firedReminderKeys?: { [key: string]: number };
     /** 任务列表打开时默认选中的日期筛选（"" = 不限） */
     defaultDateFilter?: "" | "today" | "tomorrow" | "next3days" | "next7days";
     timeBlockHourHeight: number;
@@ -512,6 +549,9 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     autoCleanInterval: 1,
     enableNativeTaskSync: true,
     enableIndentedSubtasks: false,
+    markdownLinkedTaskDeletion: "ask",
+    dragTaskToNoteAddNewline: true,
+    enableMarkdownTaskDidaStyle: true,
     completionSoundEnabled: true,
     completionSoundPath: "",
     taskNoteSyncTargetBlockHeader: "> [!todo]",
@@ -547,7 +587,9 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     calendarColorMode: "priority",
     inboxColorOverride: DEFAULT_INBOX_COLOR,
     showInboxColor: false,
+    taskSortMode: "schedule",
     autoSelectTaskTitleOnOpen: false,
+    keepTimeOnQuickDateChange: true,
     taskComposerStyleDesktop: "compact",
     taskComposerStyleMobile: "detailed",
     showTimelineEntry: true,
@@ -555,6 +597,17 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     showQuickDateFilters: true,
     includeOverdueInTodayFilter: true,
     defaultDateFilter: "",
+    enableObsidianReminders: false,
+    reminderSoundEnabled: true,
+    reminderSoundPreset: "alarm",
+    reminderSoundVolume: 150,
+    reminderSoundLoopUntilDismissed: false,
+    reminderSoundPath: "",
+    reminderSystemNotificationEnabled: false,
+    autoReminderOnPointTime: false,
+    autoReminderOnRangeStart: false,
+    autoReminderOnRangeEnd: false,
+    firedReminderKeys: {},
     timeBlockHourHeight: 80,
     timeBlockStartHour: 5,
     relativeDateStyle: "weekday",

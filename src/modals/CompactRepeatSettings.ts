@@ -2,6 +2,7 @@ import { App } from "obsidian";
 import DidaFocusPlugin from "../main";
 import { formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, translateDefault, weekdayDate } from "../i18n";
 import { setIconElement } from "../utils";
+import { getVisibleViewport } from "../viewport";
 import { LAYER_Z, LayerHandle, layerManager } from "../layerManager";
 
 const WEEKDAY_CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -76,7 +77,7 @@ export class CompactRepeatSettings {
             outsidePointer: "ignore",
             escape: "dismiss",
             scroll: "ignore",
-            resize: "ignore",
+            resize: () => this.positionContainer(),
             onDismiss: () => this.hide()
         });
         window.requestAnimationFrame(() => {
@@ -115,26 +116,31 @@ export class CompactRepeatSettings {
 
     positionContainer() {
         if (!this.container || !this.triggerElement) return;
+        const doc = this.container.ownerDocument;
+        const win = doc?.defaultView || window;
+        const vp = getVisibleViewport(doc, win);
         const margin = 8;
         const gap = 6;
         const rect = this.triggerElement.getBoundingClientRect();
 
         // 面板宽度尽量和按钮一致（260–320 之间），更像贴着按钮展开的菜单
-        const targetWidth = Math.min(320, Math.max(260, rect.width));
-        this.container.setCssStyles({ width: `${targetWidth}px` });
+        const targetWidth = Math.min(320, Math.max(260, rect.width), Math.max(160, vp.width - margin * 2));
+        const maxHeight = Math.max(120, vp.height - margin * 2);
+        this.container.setCssStyles({ width: `${targetWidth}px`, maxHeight: `${maxHeight}px` });
 
         const containerRect = this.container.getBoundingClientRect();
         const width = containerRect.width || targetWidth;
-        const height = containerRect.height || 0;
+        const height = Math.min(containerRect.height || 0, maxHeight);
 
         // 像下拉菜单一样贴着按钮：优先在按钮下方弹出，下方放不下再翻到上方
         let top = rect.bottom + gap;
-        if (top + height > window.innerHeight - margin) top = rect.top - height - gap;
-        top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
+        if (top + height > vp.bottom - margin) top = rect.top - height - gap;
+        top = Math.max(vp.top + margin, Math.min(top, vp.bottom - height - margin));
 
         // 水平居中对齐按钮，超出视口时夹住
         let left = rect.left + (rect.width - width) / 2;
-        left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+        const maxLeft = Math.max(vp.left + margin, vp.right - width - margin);
+        left = Math.min(Math.max(vp.left + margin, left), maxLeft);
 
         this.container.setCssStyles({
             position: "fixed",
@@ -171,6 +177,11 @@ export class CompactRepeatSettings {
 
     private renderMain() {
         const list = this.container!.createDiv("dida-repeat-menu-list");
+
+        if (this.initialFlag) {
+            this.addItem(list, this.t("schedule.clearRepeat"), null, () => this.applyFlag(""));
+            this.addDivider(list);
+        }
 
         const day = this.baseDate.getDate();
         const month = this.baseDate.getMonth() + 1;

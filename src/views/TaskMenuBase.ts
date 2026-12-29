@@ -1,6 +1,7 @@
 import { setTooltip } from "obsidian";
 import { attachBackdropDismiss, setIconElement } from "../utils";
-import { LAYER_Z, LayerHandle, layerManager } from "../layerManager";
+import { getVisibleViewport, VisibleViewport } from "../viewport";
+import { LAYER_Z, LayerHandle, LayerManager, layerManagerFor } from "../layerManager";
 
 export type TaskMenuItemOptions = {
     icon?: string;
@@ -46,6 +47,9 @@ export abstract class TaskMenuBase {
     private rootLayer: LayerHandle | null = null;
     private submenuLayer: LayerHandle | null = null;
     private backdropLayer: LayerHandle | null = null;
+    private layers: LayerManager | null = null;
+    private layersDoc: Document | null = null;
+    private keyHandlerDoc: Document | null = null;
 
     /** 菜单关闭后回调（子类覆盖）。 */
     protected onMenuClosed(): void {}
@@ -69,16 +73,40 @@ export abstract class TaskMenuBase {
         this.close();
     }
 
+    /** 手机端侧边栏是独立 WebView：菜单必须落在锚点所在文档，否则会跑到主窗口、被侧边栏盖住。 */
+    private documentFor(el?: HTMLElement | null): Document {
+        return el?.ownerDocument || this.rootEl?.ownerDocument || this.anchorEl?.ownerDocument || document;
+    }
+
+    private windowFor(el?: HTMLElement | null): Window {
+        return this.documentFor(el).defaultView || window;
+    }
+
+    private viewportFor(el?: HTMLElement | null): VisibleViewport {
+        const doc = this.documentFor(el);
+        return getVisibleViewport(doc, this.windowFor(el));
+    }
+
+    private layersFor(doc: Document): LayerManager {
+        if (!this.layers || this.layersDoc !== doc) {
+            this.layers = layerManagerFor(doc);
+            this.layersDoc = doc;
+        }
+        return this.layers;
+    }
+
     /** 创建根节点（会先清理上一次的残留，不触发关闭回调）。 */
     protected createRoot(cls: string, anchorEl: HTMLElement | null = null): HTMLElement {
         this.teardown();
-        const root = document.body.createDiv(cls);
+        const doc = anchorEl?.ownerDocument || document;
+        const root = doc.body.createDiv(cls);
         root.setAttribute("role", "menu");
         root.tabIndex = -1;
         this.rootEl = root;
         this.anchorEl = anchorEl;
+        this.layers = this.layersFor(doc);
         // 主菜单层：外部点击 / 滚动 / 缩放关闭；Esc 由管理器派发给栈顶（有二级菜单时栈顶是二级菜单层）。
-        this.rootLayer = layerManager.open({
+        this.rootLayer = this.layersFor(doc).open({
             kind: "menu",
             name: cls,
             zIndex: LAYER_Z.menu,
@@ -129,12 +157,14 @@ export abstract class TaskMenuBase {
      * 也不要改用 pushState + popstate：每次主动关闭再 history.back() 会触发应用级返回。
      */
     protected enableMobileBackdrop(): void {
-        if (this.backdropEl || typeof document === "undefined") return;
-        const backdrop = document.body.createDiv("dida-task-menu-backdrop");
+        if (this.backdropEl) return;
+        const doc = this.documentFor();
+        if (!doc || typeof doc.body?.createDiv !== "function") return;
+        const backdrop = doc.body.createDiv("dida-task-menu-backdrop");
         this.backdropEl = backdrop;
         attachBackdropDismiss(backdrop, () => this.close());
         // 遮罩单独一层（z 低于菜单主体）；命中归属算是主菜单层的一部分，点遮罩只走遮罩自己的关闭。
-        this.backdropLayer = layerManager.open({
+        this.backdropLayer = this.layersFor(doc).open({
             kind: "backdrop",
             name: "menu-backdrop",
             zIndex: LAYER_Z.backdrop,
@@ -159,22 +189,28 @@ export abstract class TaskMenuBase {
     /** 手机端统一面板定位：按锚点（任务视图输入条 / 编辑器区域等）铺成不超出视口的表单宽度。 */
     protected placeMobileSheet(root: HTMLElement, anchor: HTMLElement | null): void {
         root.addClass("is-mobile-sheet");
+        const vp = this.viewportFor(root);
         const margin = 8;
         const rect = anchor?.getBoundingClientRect() || null;
+        const maxWidth = Math.max(160, vp.width - margin * 2);
         if (rect) {
-            const width = Math.min(Math.max(rect.width, 200), window.innerWidth - margin * 2);
-            const left = Math.min(Math.max(margin, rect.left), window.innerWidth - margin - width);
-            const top = Math.max(margin, rect.top);
+            const width = Math.min(Math.max(rect.width, 200), maxWidth);
+            const maxLeft = Math.max(vp.left + margin, vp.right - margin - width);
+            const left = Math.min(Math.max(vp.left + margin, rect.left), maxLeft);
+            const top = Math.min(
+                Math.max(vp.top + margin, rect.top),
+                Math.max(vp.top + margin, vp.bottom - margin - 160)
+            );
             root.style.left = `${left}px`;
             root.style.top = `${top}px`;
             root.style.width = `${width}px`;
-            root.style.maxHeight = `${Math.max(200, window.innerHeight - top - margin)}px`;
+            root.style.maxHeight = `${Math.max(160, vp.bottom - top - margin)}px`;
             return;
         }
-        root.style.left = `${margin}px`;
-        root.style.top = `${margin}px`;
-        root.style.width = `${Math.max(200, window.innerWidth - margin * 2)}px`;
-        root.style.maxHeight = `${Math.max(200, window.innerHeight - margin * 2)}px`;
+        root.style.left = `${vp.left + margin}px`;
+        root.style.top = `${vp.top + margin}px`;
+        root.style.width = `${maxWidth}px`;
+        root.style.maxHeight = `${Math.max(160, vp.height - margin * 2)}px`;
     }
 
     // ---------------------------------------------------------------- content
@@ -284,7 +320,8 @@ export abstract class TaskMenuBase {
     protected openSubmenu(anchor: HTMLElement, kind: string): void {
         if (this.submenuEl?.dataset.kind === kind) return;
         this.closeSubmenu();
-        const submenu = document.body.createDiv("dida-task-context-submenu");
+        const doc = anchor.ownerDocument || this.documentFor(anchor);
+        const submenu = doc.body.createDiv("dida-task-context-submenu");
         submenu.setAttribute("role", "menu");
         submenu.dataset.kind = kind;
         this.submenuEl = submenu;
@@ -294,7 +331,7 @@ export abstract class TaskMenuBase {
         // 触发二级菜单的条目算锚点：触摸时 pointerdown 不能先把它关掉，
         // 否则同一次点按的 click 会看到二级菜单已不存在又把刚展开的二级菜单重新打开
         // （表现为「移动到 / 开始专注」再点一下关不掉）。
-        this.submenuLayer = layerManager.open({
+        this.submenuLayer = this.layersFor(doc).open({
             kind: "submenu",
             name: "menu-submenu",
             zIndex: LAYER_Z.submenu,
@@ -310,59 +347,69 @@ export abstract class TaskMenuBase {
         this.buildSubmenu(kind, submenu);
 
         const rect = anchor.getBoundingClientRect();
+        const vp = this.viewportFor(submenu);
         if (this.rootEl?.classList.contains("is-mobile-sheet")) {
             // 手机端主面板是覆盖输入框的全宽面板：二级菜单同宽叠在触发项下方。
             submenu.addClass("is-mobile-sheet-submenu");
             const rootRect = this.rootEl.getBoundingClientRect();
-            const width = Math.min(rootRect.width, window.innerWidth - 16);
+            const width = Math.min(rootRect.width, Math.max(160, vp.width - 16));
             submenu.style.width = `${width}px`;
-            submenu.style.left = `${Math.max(8, Math.min(rootRect.left, window.innerWidth - 8 - width))}px`;
+            const maxLeft = Math.max(vp.left + 8, vp.right - 8 - width);
+            submenu.style.left = `${Math.min(Math.max(vp.left + 8, rootRect.left), maxLeft)}px`;
             const subHeight = submenu.getBoundingClientRect().height;
             let top = rect.bottom + 4;
-            if (top + subHeight > window.innerHeight - 8) top = window.innerHeight - subHeight - 8;
-            submenu.style.top = `${Math.max(8, top)}px`;
+            if (top + subHeight > vp.bottom - 8) top = vp.bottom - subHeight - 8;
+            submenu.style.top = `${Math.max(vp.top + 8, top)}px`;
             return;
         }
         const subRect = submenu.getBoundingClientRect();
         let left = rect.right + 4;
-        if (left + subRect.width > window.innerWidth - 8) left = rect.left - subRect.width - 4;
+        if (left + subRect.width > vp.right - 8) left = rect.left - subRect.width - 4;
         let top = rect.top - 4;
-        if (top + subRect.height > window.innerHeight - 8) top = window.innerHeight - subRect.height - 8;
-        submenu.style.left = `${Math.max(8, left)}px`;
-        submenu.style.top = `${Math.max(8, top)}px`;
+        if (top + subRect.height > vp.bottom - 8) top = vp.bottom - subRect.height - 8;
+        left = Math.max(vp.left + 8, Math.min(left, Math.max(vp.left + 8, vp.right - 8 - subRect.width)));
+        top = Math.max(vp.top + 8, Math.min(top, Math.max(vp.top + 8, vp.bottom - 8 - subRect.height)));
+        submenu.style.left = `${left}px`;
+        submenu.style.top = `${top}px`;
     }
 
     // ---------------------------------------------------------------- layout
 
     /** 贴着鼠标位置展开（右键菜单）。 */
     protected placeAtPoint(root: HTMLElement, clientX: number, clientY: number): void {
+        const vp = this.viewportFor(root);
         const margin = 8;
         const rect = root.getBoundingClientRect();
         let left = clientX;
         let top = clientY;
-        if (left + rect.width > window.innerWidth - margin) left = window.innerWidth - rect.width - margin;
-        if (top + rect.height > window.innerHeight - margin) top = Math.max(margin, clientY - rect.height);
-        root.style.left = `${Math.max(margin, left)}px`;
-        root.style.top = `${Math.max(margin, top)}px`;
+        if (left + rect.width > vp.right - margin) left = vp.right - rect.width - margin;
+        if (top + rect.height > vp.bottom - margin) {
+            const above = Math.min(clientY, vp.bottom - margin) - rect.height;
+            top = above >= vp.top + margin ? above : Math.max(vp.top + margin, vp.bottom - rect.height - margin);
+        }
+        left = Math.min(Math.max(vp.left + margin, left), Math.max(vp.left + margin, vp.right - rect.width - margin));
+        top = Math.min(Math.max(vp.top + margin, top), Math.max(vp.top + margin, vp.bottom - rect.height - margin));
+        root.style.left = `${left}px`;
+        root.style.top = `${top}px`;
     }
 
     /** 贴着触发按钮下方展开，超出视口时翻到上方 / 左对齐收紧。 */
     protected placeBelowAnchor(root: HTMLElement, anchor: HTMLElement): void {
+        const vp = this.viewportFor(root);
         const margin = 8;
         const anchorRect = anchor.getBoundingClientRect();
         const rect = root.getBoundingClientRect();
         // 右对齐触发按钮（简略输入框里箭头在最右侧），菜单向左展开，避免超出侧边栏。
-        let left = anchorRect.right - rect.width;
-        if (left < margin) left = margin;
-        if (left + rect.width > window.innerWidth - margin) {
-            left = window.innerWidth - rect.width - margin;
-        }
+        const maxLeft = Math.max(vp.left + margin, vp.right - rect.width - margin);
+        const left = Math.min(Math.max(vp.left + margin, anchorRect.right - rect.width), maxLeft);
         let top = anchorRect.bottom + 4;
-        if (top + rect.height > window.innerHeight - margin) {
-            top = Math.max(margin, anchorRect.top - rect.height - 4);
+        if (top + rect.height > vp.bottom - margin) {
+            const above = Math.min(anchorRect.top, vp.bottom - margin) - rect.height - 4;
+            top = above >= vp.top + margin ? above : Math.max(vp.top + margin, vp.bottom - rect.height - margin);
         }
-        root.style.left = `${Math.max(margin, left)}px`;
-        root.style.top = `${Math.max(margin, top)}px`;
+        top = Math.min(Math.max(vp.top + margin, top), Math.max(vp.top + margin, vp.bottom - rect.height - margin));
+        root.style.left = `${left}px`;
+        root.style.top = `${top}px`;
     }
 
     // ---------------------------------------------------------------- events
@@ -409,12 +456,14 @@ export abstract class TaskMenuBase {
                 }
             }
         };
-        document.addEventListener("keydown", this.keyHandler, true);
+        this.keyHandlerDoc = this.documentFor(root);
+        this.keyHandlerDoc.addEventListener("keydown", this.keyHandler, true);
     }
 
     private unbindGlobalEvents(): void {
-        if (this.keyHandler) document.removeEventListener("keydown", this.keyHandler, true);
+        if (this.keyHandler) this.keyHandlerDoc?.removeEventListener("keydown", this.keyHandler, true);
         this.keyHandler = null;
+        this.keyHandlerDoc = null;
     }
 
     /** 键盘导航作用项；默认是右键/创建菜单的菜单项，子类可覆盖（如行内菜单的 selectedIndex 列表）。 */
@@ -423,7 +472,7 @@ export abstract class TaskMenuBase {
     }
 
     protected getActiveKeyboardIndex(items: HTMLElement[]): number {
-        return items.indexOf(document.activeElement as HTMLElement);
+        return items.indexOf((this.rootEl?.ownerDocument || document).activeElement as HTMLElement);
     }
 
     protected focusKeyboardItem(item: HTMLElement, _index: number): void {
@@ -431,7 +480,7 @@ export abstract class TaskMenuBase {
     }
 
     protected getCurrentKeyboardItem(): HTMLElement | null {
-        const active = document.activeElement as HTMLElement | null;
+        const active = (this.rootEl?.ownerDocument || document).activeElement as HTMLElement | null;
         return active?.classList.contains("dida-task-context-menu-item") ? active : null;
     }
 

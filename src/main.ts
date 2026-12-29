@@ -5,13 +5,17 @@ import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, reso
 import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
 import { createNativeTaskActionExtension } from './editor/NativeTaskActionExtension';
+import { createMarkdownTaskDisplayExtension } from './editor/MarkdownTaskDisplayExtension';
+import { MarkdownTaskDisplayContext, renderMarkdownTaskContent, renderMarkdownTaskInline } from './markdownTaskDisplay';
+import { getTaskPriorityClassName } from './taskViewModel';
 import { TaskNoteSyncManager } from './managers/TaskNoteSyncManager';
 import { NativeTaskSyncManager } from './managers/NativeTaskSyncManager';
 import { NoteSyncManager } from './managers/NoteSyncManager';
 import { RepeatTaskManager } from './managers/RepeatTaskManager';
+import { ReminderNotifier } from './managers/ReminderNotifier';
 import { SyncManager } from './managers/SyncManager';
 import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
-import { LocalDeletionTracker } from './sync/LocalDeletionTracker';
+import { collectLinkedTasksFromContent, LocalDeletionTracker } from './sync/LocalDeletionTracker';
 import { DIDAFOCUS_SKILL_DOC } from './skills/didafocus-skill-doc';
 import { AddTaskModal } from './modals/AddTaskModal';
 import { CompletedTasksModal } from './modals/CompletedTasksModal';
@@ -21,6 +25,7 @@ import { ProjectIconPickerModal } from './modals/ProjectIconPickerModal';
 import { ProjectRenameModal } from './modals/ProjectRenameModal';
 import { TaskNoteSyncModal } from './modals/TaskNoteSyncModal';
 import { TaskSuggestionPopup } from './modals/TaskSuggestionPopup';
+import { DatePickerModal } from './modals/DatePickerModal';
 import { TimelineViewModal } from './modals/TimelineViewModal';
 import { QuadrantViewModal } from './modals/QuadrantViewModal';
 import { SyncFailureModal } from './modals/SyncFailureModal';
@@ -29,19 +34,29 @@ import { DidaFocusSettingTab } from './settings/DidaFocusSettingTab';
 import { LegacyInstallModal } from './modals/LegacyInstallModal';
 import { LegacyInstallInfo, applyLegacySettingsMigration, findLegacySettingsIssues } from './legacyMigration';
 import { buildCompletedTaskCacheSegment, fetchCompletedTasksByRange, filterCompletedTasksByQuery, getMonthlyCompletedTaskRanges, isCompletedTaskRangeCovered, mergeCompletedTaskCacheSegments, mergeCompletedTasks, normalizeCompletedTaskCacheSegments } from './completedTaskCache';
-import { CompletedTaskCacheSegment, CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRunSource, DidaProject, DidaFocusSettings, DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, ProjectCatalogEntry, SyncResult, TagCatalogEntry, TaskScheduleInput } from './types';
-import { applyParsedLineToTask, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, parseTaskLine, TaskLineMetadata } from './taskLineFormat';
+import { CompletedTaskCacheSegment, CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRunSource, DidaProject, DidaFocusSettings, DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, NativeTaskLinkRecord, ProjectCatalogEntry, SyncResult, TagCatalogEntry, TaskScheduleInput } from './types';
+import { applyParsedLineToTask, areTaskTagsEqual, formatLinkedTaskLine, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, normalizeTaskTags, parseLinkedTaskLine, parseTaskLine, ParsedTaskLine, TaskLineMetadata } from './taskLineFormat';
+import { applyTaskScheduleValueToTask } from './taskHostActions';
+import { TaskScheduleValue } from './taskSchedule';
+import { applyParsedLineFieldChanges } from './markdownTaskFieldSync';
+import { insertNativeSubtaskLine, removeNativeTaskLine } from './nativeSubtaskProjection';
 import { normalizeDidaTaskCollapsedStates } from './taskTree';
+import { resolveTaskRemindersForSchedule } from './taskReminders';
 import { TASK_DATE_FILTER_TAB_VALUES } from './taskDateFilter';
 import { archiveDeletedTaskInto, DIDA_TASK_STATUS_ABANDONED, isTaskAbandoned } from './taskStatus';
 import { buildCompletedTaskNode, buildPomodoroStartedEvent, DIDAFOCUS_POMODORO_STARTED_EVENT, DIDAFOCUS_TASK_COMPLETED_EVENT, DIDAFOCUS_TASK_UNCOMPLETED_EVENT, DidaTaskCompletedEvent, DidaTaskUncompletedEvent } from './eventOut';
 import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
-import { elevateMenuAboveLayers, ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, normalizeRemoteSortOrder } from './utils';
+import { disposeReminderSound, primeReminderSound } from "./reminderSound";
+import { clearReminderPopups } from "./reminderPopup";
+import { elevateMenuAboveLayers, ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, normalizeRemoteSortOrder, showToggleMenu } from './utils';
+import { acquireViewportSync, getVisibleViewport } from './viewport';
 import { DEFAULT_INBOX_COLOR, isDefaultProjectColor, normalizeProjectColor } from './projectColor';
 import { normalizeHexColor } from './colorUtils';
 import { findTagHueInCatalog } from './tagColor';
 import { DidaTimeBlockView, TIME_BLOCK_VIEW_TYPE } from './views/DidaTimeBlockView';
 import { TaskActionMenu } from './views/TaskActionMenu';
+import { ProjectPickerMenu } from './views/ProjectPickerMenu';
+import { addTaskPriorityMenuItems } from './views/priorityMenu';
 import { TASK_VIEW_TYPE, TaskView } from './views/TaskView';
 import { InlineTaskBlockChild } from './views/InlineTaskBlockView';
 import { buildInlineTaskBlockSnippet, INLINE_TASK_BLOCK_LANGUAGE } from './inlineTaskBlock';
@@ -170,6 +185,14 @@ try {
     }
 } catch (e) { }
 
+function parseDidaTaskHref(href: string): string | null {
+    if (!href) return null;
+    const slashMatch = href.match(/obsidian:\/\/dida-task\/([A-Za-z0-9]+)/);
+    if (slashMatch?.[1]) return slashMatch[1];
+    const queryMatch = href.match(/[?&]didaId=([A-Za-z0-9]+)/);
+    return queryMatch?.[1] || null;
+}
+
 export default class DidaFocusPlugin extends Plugin {
     settings: DidaFocusSettings;
     /** 任务数据的单一事实源：各任务展示面订阅它，按任务 key 增量刷新。 */
@@ -182,6 +205,7 @@ export default class DidaFocusPlugin extends Plugin {
     nativeTaskSyncManager: NativeTaskSyncManager;
     noteSyncManager: NoteSyncManager;
     repeatTaskManager: RepeatTaskManager;
+    reminderNotifier: ReminderNotifier;
     taskNoteSyncManager: TaskNoteSyncManager;
     settingTab: DidaFocusSettingTab;
     currentTaskActionMenu: TaskActionMenu | null = null;
@@ -213,13 +237,18 @@ export default class DidaFocusPlugin extends Plugin {
     _autoSyncDeferredSince: number | null = null;
     _nativeTaskSyncTimeouts: Map<string, number> | null = null;
     _isUpdatingNativeTaskStatus: boolean = false;
-    _taskStatusChangeTimeout: number | null = null;
+    /** 编辑器里刚观察到的关联任务勾选状态，防止行被外部插件改写为普通列表后丢失完成/取消意图。 */
+    private _markdownTaskStatusIntents: Map<string, { status: number; at: number }> = new Map();
+    private _markdownTaskStatusTimeouts: Map<string, number> = new Map();
+    /** 每个文件里关联任务复选框的基线；只在状态真的变化时同步，避免未编辑行用旧状态覆盖刚完成的本地任务。 */
+    private _editorLinkedTaskSnapshots: Map<string, Map<string, number>> = new Map();
     _lastErrorTime: number | null = null;
     _projectCreationPromises: Map<string, Promise<any>> | null = null;
-    dateChangeDebounceTimer: number | null = null;
+    _markdownFieldSyncTimeouts: Map<string, number> | null = null;
     isReverseUpdating: boolean = false;
     _deletionReviewOpen: boolean = false;
     private legacyCheckStarted = false;
+    private viewportSyncRelease: (() => void) | null = null;
     _taskStoreBatchDepth: number = 0;
     _taskStoreDirtyDuringBatch: boolean = false;
     private didaLinkIdToPaths: Map<string, Set<string>> = new Map();
@@ -227,6 +256,9 @@ export default class DidaFocusPlugin extends Plugin {
     private didaLinkIndexReady: boolean = false;
     private didaLinkIndexPromise: Promise<void> | null = null;
     private didaLinkIndexUpdateTimers: Map<string, number> = new Map();
+    private didaLinkIndexEditorTimers: Map<string, number> = new Map();
+    private _suppressedMarkdownTaskDeletions: Map<string, number> = new Map();
+    private _processingMarkdownTaskDeletions: Set<string> = new Set();
     private _chinaHolidayListeners: Set<() => void> = new Set();
     private _chinaHolidayRefreshPromise: Promise<ChinaHolidayRefreshOutcome> | null = null;
 
@@ -268,16 +300,31 @@ export default class DidaFocusPlugin extends Plugin {
         return localizedProjectName(name, this.getUiLanguage());
     }
 
+    private releaseViewportSync(): void {
+        if (this.viewportSyncRelease) {
+            this.viewportSyncRelease();
+            this.viewportSyncRelease = null;
+        }
+    }
+
     async onload() {
         await this.loadSettings();
+        this.releaseViewportSync();
+        this.viewportSyncRelease = acquireViewportSync(document, window);
         this.initializeChinaHolidays();
         document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 80}px`);
 
         // Browsers keep an AudioContext suspended until a user gesture; prime it
         // on any pointer/key input so the completion sound still plays even when
         // the completion itself is debounced (task list checkboxes).
-        this.registerDomEvent(document, "pointerdown", () => primeCompletionSound());
-        this.registerDomEvent(document, "keydown", () => primeCompletionSound());
+        this.registerDomEvent(document, "pointerdown", () => {
+            primeCompletionSound();
+            primeReminderSound();
+        });
+        this.registerDomEvent(document, "keydown", () => {
+            primeCompletionSound();
+            primeReminderSound();
+        });
 
         this.apiClient = new DidaApiClient(this);
         this.syncManager = new SyncManager(this);
@@ -293,7 +340,11 @@ export default class DidaFocusPlugin extends Plugin {
             noteScope: this.noteSyncManager,
             shouldRunNotes: () => this.settings.enableDidaNoteSync
                 && (this.settings.didaNoteSyncProjectIds || []).filter(Boolean).length > 0,
-            scanLocalDeletions: () => this.localDeletionTracker.scan(),
+            scanLocalDeletions: async () => {
+                const count = await this.localDeletionTracker.scan();
+                await this.applyPendingMarkdownTaskDeletionPolicies();
+                return count;
+            },
             onStateChange: () => {
                 this.syncManager.isSyncing = this.unifiedSyncEngine.isRunning;
                 this.refreshSyncState();
@@ -305,6 +356,8 @@ export default class DidaFocusPlugin extends Plugin {
         });
         this.syncManager.attachUnifiedSyncEngine(this.unifiedSyncEngine);
         this.repeatTaskManager = new RepeatTaskManager(this);
+        this.reminderNotifier = new ReminderNotifier(this);
+        this.reminderNotifier.start();
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
         this.registerEditorExtension(createNativeTaskActionExtension(lineNumber => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -323,7 +376,22 @@ export default class DidaFocusPlugin extends Plugin {
             if (!parsed || parsed.didaId) return;
             const cursor = { line: lineNumber, ch: line.length };
             return this.syncTaskToDidaList(editor, cursor, line);
+        }, lineNumber => {
+            const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+            const editor = view?.editor;
+            if (!editor) return;
+            const line = editor.getLine(lineNumber);
+            const parsed = parseTaskLine(line);
+            if (parsed?.didaId) this.openTaskDetails(parsed.didaId);
         }));
+        this.registerEditorExtension(createMarkdownTaskDisplayExtension(
+            () => this.settings?.enableMarkdownTaskDidaStyle !== false,
+            (parsed, container) => {
+                const context = this.createMarkdownTaskDisplayContext();
+                renderMarkdownTaskInline(container, parsed, context);
+                if (container.childElementCount === 0) container.remove();
+            }
+        ));
 
         this.settingTab = new DidaFocusSettingTab(this.app, this);
         this.addSettingTab(this.settingTab);
@@ -332,6 +400,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.registerMarkdownCodeBlockProcessor(INLINE_TASK_BLOCK_LANGUAGE, (source, el, ctx) => {
             ctx.addChild(new InlineTaskBlockChild(el, source, this));
         });
+        this.registerMarkdownPostProcessor((el, ctx) => this.decorateRenderedMarkdownTasks(el, ctx));
 
         this.registerView(TASK_VIEW_TYPE, (leaf) => new TaskView(leaf, this));
         this.registerView(TIME_BLOCK_VIEW_TYPE, (leaf) => new DidaTimeBlockView(leaf, this));
@@ -459,6 +528,7 @@ export default class DidaFocusPlugin extends Plugin {
     }
 
     async onunload() {
+        this.releaseViewportSync();
         this.taskViewDockPluginUnloading = true;
         if (this.taskViewDockPersistTimer !== null) {
             window.clearTimeout(this.taskViewDockPersistTimer);
@@ -471,6 +541,9 @@ export default class DidaFocusPlugin extends Plugin {
             await this.mcpServerManager.stop();
         }
         disposeTaskCompletionSound();
+        this.reminderNotifier?.stop();
+        clearReminderPopups();
+        disposeReminderSound();
         this.clearAutoSync();
         this.syncManager?.dispose();
         await this.apiClient?.dispose();
@@ -489,10 +562,16 @@ export default class DidaFocusPlugin extends Plugin {
             }
         } catch (e) { }
         this._cachedTaskLeaf = null;
-        if (this._taskStatusChangeTimeout) {
-            clearTimeout(this._taskStatusChangeTimeout);
-            this._taskStatusChangeTimeout = null;
+        this._markdownTaskStatusTimeouts.forEach(timer => clearTimeout(timer));
+        this._markdownTaskStatusTimeouts.clear();
+        if (this._markdownFieldSyncTimeouts) {
+            this._markdownFieldSyncTimeouts.forEach(timer => clearTimeout(timer));
+            this._markdownFieldSyncTimeouts.clear();
+            this._markdownFieldSyncTimeouts = null;
         }
+        this.didaLinkIndexEditorTimers.forEach(timer => clearTimeout(timer));
+        this.didaLinkIndexEditorTimers.clear();
+        this._markdownTaskStatusIntents.clear();
         this._lastErrorTime = null;
         const menus = document.querySelectorAll(".task-action-menu-inline");
         menus.forEach(m => m.remove());
@@ -543,6 +622,9 @@ export default class DidaFocusPlugin extends Plugin {
         if (!Array.isArray(this.settings.detachedSyncEntities)) this.settings.detachedSyncEntities = [];
         if (!Array.isArray(this.settings.tagCatalog)) this.settings.tagCatalog = [];
         if (!this.settings.nativeTaskLinkIndex || typeof this.settings.nativeTaskLinkIndex !== "object") this.settings.nativeTaskLinkIndex = {};
+        if (this.settings.markdownLinkedTaskDeletion !== "delete" && this.settings.markdownLinkedTaskDeletion !== "keep" && this.settings.markdownLinkedTaskDeletion !== "ask") {
+            this.settings.markdownLinkedTaskDeletion = "ask";
+        }
         this.settings.chinaHolidayCache = normalizeChinaHolidayCache(this.settings.chinaHolidayCache);
         this.settings.pendingSyncOperations = this.settings.pendingSyncOperations.filter((operation) => {
             if (!operation) return false;
@@ -2214,6 +2296,9 @@ export default class DidaFocusPlugin extends Plugin {
         // 先刷新界面，保存与远端同步在后台继续
         this.refreshTaskView();
         await this.saveSettings();
+        if (parentTask) {
+            await this.projectNativeSubtaskToMarkdown(task, parentTask);
+        }
 
         if (!shouldSyncPlacement) {
             task.syncPlacementPending = false;
@@ -2655,47 +2740,56 @@ export default class DidaFocusPlugin extends Plugin {
                     this._nativeTaskSyncTimeouts!.delete(path);
                     if (this._isUpdatingNativeTaskStatus) return;
                     try {
-                        const content = await this.app.vault.read(targetFile);
+                        // 打开着的 Markdown 编辑器内容可能领先于尚未落盘的 vault 文件；
+                        // 必须优先读实时编辑器内容，否则会用旧的 `- [ ]` 把刚完成的任务改回未完成。
+                        const liveContent = this.getOpenMarkdownEditorContent(targetFile.path);
+                        const content = liveContent !== null ? liveContent : await this.app.vault.read(targetFile);
                         const nativeTasks = this.nativeTaskSyncManager.detectNativeTasks(content, targetFile.path);
                         let changed = false;
+                        const tagUpdatedTasks: DidaTask[] = [];
+                        const explicitLinkedIds = new Set<string>();
                         for (const nativeTask of nativeTasks) {
                             if (nativeTask.hasLink && nativeTask.didaId) {
+                                explicitLinkedIds.add(nativeTask.didaId);
                                 const task = this.settings.tasks.find(t => t.didaId === nativeTask.didaId);
                                 if (task) {
                                     const newStatus = nativeTask.isCompleted ? 2 : 0;
-                                    if (task.status !== newStatus) {
-                                        if (newStatus === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.settings.tasks.findIndex(t => t.didaId === task.didaId);
-                                            if (idx !== -1) {
-                                                try {
-                                                    this._isUpdatingNativeTaskStatus = true;
-                                                    await this.toggleTask(idx);
-                                                    changed = true;
-                                                } catch (e) {
-                                                    this.updateTaskStatusDirectly(task, newStatus);
-                                                    changed = true;
-                                                } finally {
-                                                    this._isUpdatingNativeTaskStatus = false;
-                                                }
-                                            }
-                                        } else {
-                                            this.updateTaskStatusDirectly(task, newStatus);
-                                            changed = true;
-                                            if (this.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try {
-                                                        await this.toggleTaskInDidaList(task);
-                                                    } catch (e) { }
-                                                }, 0);
-                                            }
-                                        }
+                                    if (await this.applyMarkdownLinkedTaskStatus(task, newStatus)) changed = true;
+                                    if (nativeTask.hasTagsSection && !areTaskTagsEqual(task.tags, nativeTask.tags)) {
+                                        task.tags = nativeTask.tags.slice();
+                                        task.updatedAt = new Date().toISOString();
+                                        changed = true;
+                                        tagUpdatedTasks.push(task);
                                     }
                                 }
+                                this.clearMarkdownTaskStatusIntent(nativeTask.didaId);
                             }
+                        }
+                        // 链接行被外部插件改写为编号 / 项目符号 / 普通行后，复选框会消失但链接仍在。
+                        // 不猜标题或列表区域：只接受刚才在编辑器里观察到的勾选意图，或行内显式的 ✅ 完成日期。
+                        for (const linked of collectLinkedTasksFromContent(content)) {
+                            if (explicitLinkedIds.has(linked.didaId)) continue;
+                            const task = this.settings.tasks.find(t => t.didaId === linked.didaId);
+                            const intentStatus = this.consumeMarkdownTaskStatusIntent(linked.didaId);
+                            if (!task) continue;
+                            let newStatus: number | null = null;
+                            if (intentStatus !== null) newStatus = intentStatus;
+                            else if (linked.hasCompletionMarker) newStatus = 2;
+                            if (newStatus === null) continue;
+                            if (await this.applyMarkdownLinkedTaskStatus(task, newStatus)) changed = true;
                         }
                         if (changed) {
                             this.refreshTaskView();
                             await this.saveSettings();
+                        }
+                        if (tagUpdatedTasks.length && this.settings.accessToken) {
+                            for (const task of tagUpdatedTasks) {
+                                setTimeout(async () => {
+                                    try {
+                                        await this.updateTaskInDidaList(task);
+                                    } catch (e) { }
+                                }, 0);
+                            }
                         }
                     } catch (e) {
                         if (!this._lastErrorTime || Date.now() - this._lastErrorTime > 30000) {
@@ -2780,9 +2874,140 @@ export default class DidaFocusPlugin extends Plugin {
         ).open();
     }
 
+    private getMarkdownLinkedTaskDeletionPolicy(): "delete" | "keep" | "ask" {
+        const value = this.settings?.markdownLinkedTaskDeletion;
+        return value === "delete" || value === "keep" ? value : "ask";
+    }
+
+    private isMarkdownTaskDeletionSuppressed(didaId: string): boolean {
+        const until = this._suppressedMarkdownTaskDeletions.get(didaId);
+        if (!until) return false;
+        if (Date.now() > until) {
+            this._suppressedMarkdownTaskDeletions.delete(didaId);
+            return false;
+        }
+        return true;
+    }
+
+    private async prepareMarkdownTaskUnlink(didaId: string): Promise<void> {
+        this._suppressedMarkdownTaskDeletions.set(didaId, Date.now() + 15000);
+        try {
+            await this.localDeletionTracker?.forgetTaskLink(didaId);
+        } catch (e) { }
+    }
+
+    private async handleRemovedMarkdownTaskLinks(records: NativeTaskLinkRecord[]): Promise<void> {
+        const tracker = this.localDeletionTracker;
+        if (!tracker || !Array.isArray(records) || records.length === 0) return;
+        for (const record of records) {
+            const didaId = record?.remoteId;
+            if (!didaId) continue;
+            if (this.isMarkdownTaskDeletionSuppressed(didaId)) continue;
+            const task = (this.settings.tasks || []).find(item => item.didaId === didaId);
+            if (!task) {
+                await tracker.keepTaskLinkRemoval(didaId);
+                continue;
+            }
+            if (task.remoteDeleted) continue;
+            try {
+                const stillLinkedFiles = await this.findFilesWithDidaId(didaId);
+                if (stillLinkedFiles.length > 0) {
+                    await tracker.recordTaskLink(didaId, stillLinkedFiles[0].path, task.title || record.title);
+                    continue;
+                }
+            } catch (e) { }
+            await this.applyMarkdownTaskDeletionPolicy(task, record);
+        }
+    }
+
+    private async applyMarkdownTaskDeletionPolicy(task: DidaTask, record: NativeTaskLinkRecord): Promise<void> {
+        const tracker = this.localDeletionTracker;
+        const didaId = task?.didaId;
+        if (!tracker || !didaId) return;
+        if (this._processingMarkdownTaskDeletions.has(didaId)) return;
+        this._processingMarkdownTaskDeletions.add(didaId);
+        try {
+            const policy = this.getMarkdownLinkedTaskDeletionPolicy();
+            if (policy === "keep") {
+                await tracker.keepTaskLinkRemoval(didaId);
+                return;
+            }
+            if (policy === "delete") {
+                await this.deleteTaskFromDidaFocusForRemovedMarkdownLink(didaId);
+                return;
+            }
+            const file = record.path ? this.app.vault.getAbstractFileByPath(normalizePath(record.path)) : null;
+            const reason = file instanceof TFile ? "local_task_line_missing" : "local_file_missing";
+            const candidate = await tracker.upsertTaskDeletionCandidate(task, record, reason);
+            if (candidate) this.openPendingDeletionReview();
+        } catch (e) {
+            console.warn("[DidaFocus] failed to handle removed markdown task link", e);
+        } finally {
+            this._processingMarkdownTaskDeletions.delete(didaId);
+        }
+    }
+
+    private async deleteTaskFromDidaFocusForRemovedMarkdownLink(didaId: string): Promise<void> {
+        this._suppressedMarkdownTaskDeletions.set(didaId, Date.now() + 15000);
+        const tracker = this.localDeletionTracker;
+        const index = (this.settings.tasks || []).findIndex(task => task.didaId === didaId);
+        if (index !== -1) {
+            await this.deleteTask(index);
+        }
+        await tracker?.keepTaskLinkRemoval(didaId);
+    }
+
+    private async applyPendingMarkdownTaskDeletionPolicies(): Promise<void> {
+        const tracker = this.localDeletionTracker;
+        if (!tracker) return;
+        const policy = this.getMarkdownLinkedTaskDeletionPolicy();
+        if (policy === "ask") return;
+        const taskCandidates = tracker.list().filter(candidate => candidate.entityKind === "task");
+        for (const candidate of taskCandidates) {
+            const didaId = candidate.remoteId;
+            const task = (this.settings.tasks || []).find(item => item.didaId === didaId);
+            if (!task || this.isMarkdownTaskDeletionSuppressed(didaId)) {
+                await tracker.keepTaskLinkRemoval(didaId);
+                continue;
+            }
+            if (policy === "keep") {
+                await tracker.keepTaskLinkRemoval(didaId);
+                continue;
+            }
+            this._suppressedMarkdownTaskDeletions.set(didaId, Date.now() + 15000);
+            const index = (this.settings.tasks || []).findIndex(item => item.didaId === didaId);
+            if (index !== -1) await this.deleteTask(index);
+            await tracker.keepTaskLinkRemoval(didaId);
+        }
+    }
+
     async resolveSyncDeletionCandidate(candidateId: string, action: "delete_remote" | "detach") {
         const candidate = this.localDeletionTracker.list().find(item => item.id === candidateId);
         if (!candidate) return;
+        if (candidate.entityKind === "task") {
+            if (action === "detach") {
+                await this.localDeletionTracker.keepTaskLinkRemoval(candidate.remoteId);
+            } else {
+                this._suppressedMarkdownTaskDeletions.set(candidate.remoteId, Date.now() + 15000);
+                const index = (this.settings.tasks || []).findIndex(task => task.didaId === candidate.remoteId);
+                if (index !== -1) {
+                    await this.deleteTask(index);
+                    await this.localDeletionTracker.keepTaskLinkRemoval(candidate.remoteId);
+                } else {
+                    await this.localDeletionTracker.keepTaskLinkRemoval(candidate.remoteId);
+                    if (this.settings.accessToken) {
+                        try {
+                            await this.syncManager.deleteTaskInDidaList(candidate.remoteId, candidate.projectId || "inbox", false);
+                        } catch (e) {
+                            console.warn("[DidaFocus] failed to delete task in cloud", e);
+                        }
+                    }
+                }
+            }
+            this.refreshTaskView();
+            window.setTimeout(() => this.openPendingDeletionReview(), 50);
+            return;
+        }
         if (action === "detach") {
             await this.localDeletionTracker.detach(candidate);
             this.refreshTaskView();
@@ -2886,6 +3111,130 @@ export default class DidaFocusPlugin extends Plugin {
 
     async toggleTaskInDidaList(task: DidaTask) {
         return this.syncManager.toggleTaskInDidaList(task);
+    }
+
+    /** 删除任务时把它在关联 Markdown 笔记中的链接行一并移除。 */
+    async removeNativeTaskProjection(task: DidaTask) {
+        try {
+            if (!task?.didaId) return;
+            const app: any = this.app;
+            if (!app?.vault || typeof app.vault.getMarkdownFiles !== "function") return;
+            const files = await this.findFilesWithDidaId(task.didaId);
+            if (!files.length) return;
+            const prevGuard = this._isUpdatingNativeTaskStatus;
+            this._isUpdatingNativeTaskStatus = true;
+            try {
+                for (const file of files) {
+                    try {
+                        const content = await app.vault.read(file);
+                        const nextContent = removeNativeTaskLine(content, task.didaId);
+                        if (nextContent !== content) {
+                            await app.vault.modify(file, nextContent);
+                        }
+                    } catch (e) { }
+                }
+            } finally {
+                this._isUpdatingNativeTaskStatus = prevGuard;
+            }
+        } catch (e) {
+            console.warn("[DidaFocus] remove native task projection failed", e);
+        }
+    }
+
+    /** 把新子任务（或改挂到已关联 Markdown 的父任务下的任务）补写成父任务行下的缩进子行。 */
+    async projectNativeSubtaskToMarkdown(task: DidaTask, parentTask?: DidaTask | null) {
+        try {
+            if (!task?.didaId) return;
+            const app: any = this.app;
+            if (!app?.vault || typeof app.vault.getMarkdownFiles !== "function") return;
+            const parent = parentTask || (task.parentId ? this.findTaskByAnyId(task.parentId) : null);
+            if (!parent?.didaId || parent.didaId === task.didaId) return;
+            const files = await this.findFilesWithDidaId(parent.didaId);
+            if (!files.length) return;
+            const prevGuard = this._isUpdatingNativeTaskStatus;
+            this._isUpdatingNativeTaskStatus = true;
+            try {
+                for (const file of files) {
+                    try {
+                        const content = await app.vault.read(file);
+                        const nextContent = insertNativeSubtaskLine(content, parent.didaId, task, this.t("common.untitledTask"));
+                        if (nextContent !== content) {
+                            await app.vault.modify(file, nextContent);
+                        }
+                    } catch (e) { }
+                }
+            } finally {
+                this._isUpdatingNativeTaskStatus = prevGuard;
+            }
+        } catch (e) {
+            console.warn("[DidaFocus] project subtask to Markdown failed", e);
+        }
+    }
+
+    /** 把任务标签写回 vault 里所有指向该任务的 Markdown 行（`🏷️ #tag` 段）。 */
+    async updateNativeTaskTags(task: DidaTask) {
+        await this.updateNativeTaskTagsBatch([task]);
+    }
+
+    async updateNativeTaskTagsBatch(tasks: DidaTask[]) {
+        const tagsByDidaId = new Map<string, string[]>();
+        for (const task of tasks || []) {
+            if (!task?.didaId) continue;
+            tagsByDidaId.set(task.didaId, normalizeTaskTags(task.tags));
+        }
+        if (!tagsByDidaId.size) return;
+        const prevGuard = this._isUpdatingNativeTaskStatus;
+        this._isUpdatingNativeTaskStatus = true;
+        try {
+            for (const file of this.app.vault.getMarkdownFiles()) {
+                try {
+                    const lines = (await this.app.vault.read(file)).split("\n");
+                    let updated = false;
+                    for (let i = 0; i < lines.length; i++) {
+                        const line = lines[i];
+                        const parsed = parseTaskLine(line);
+                        if (!parsed || !parsed.didaId) continue;
+                        const nextTags = tagsByDidaId.get(parsed.didaId);
+                        if (!nextTags) continue;
+                        const nextLine = formatTaskLine(line, { tags: nextTags }, this.t("common.untitledTask"));
+                        if (nextLine !== line) {
+                            lines[i] = nextLine;
+                            updated = true;
+                        }
+                    }
+                    if (updated) {
+                        await this.app.vault.modify(file, lines.join("\n"));
+                    }
+                } catch (e) { }
+            }
+        } finally {
+            this._isUpdatingNativeTaskStatus = prevGuard;
+        }
+    }
+
+    /** Markdown 行里的标签段变成任务标签并同步到滴答。 */
+    async handleTagsChange(didaId: string, tags: string[]): Promise<boolean> {
+        try {
+            const task = this.settings.tasks.find(t => t.didaId === didaId);
+            if (!task) return false;
+            const nextTags = normalizeTaskTags(tags);
+            if (areTaskTagsEqual(task.tags, nextTags)) return false;
+            task.tags = nextTags;
+            task.updatedAt = new Date().toISOString();
+            this.refreshTaskView();
+            await this.saveSettings();
+            if (this.settings.accessToken) {
+                try {
+                    await this.updateTaskInDidaList(task);
+                } catch (e) {
+                    console.warn("[DidaFocus] sync tags to Dida failed", e);
+                }
+            }
+            return true;
+        } catch (e) {
+            console.warn("[DidaFocus] apply markdown tags failed", e);
+            return false;
+        }
     }
 
     async syncTaskToDidaListInBackground(task: DidaTask) {
@@ -3011,7 +3360,7 @@ export default class DidaFocusPlugin extends Plugin {
         }
     }
 
-    async openTaskViewWithCache() {
+    async openTaskViewWithCache(options: { waitForRecoverySync?: boolean } = {}) {
         const workspace = this.app.workspace;
         const cachedLeafAvailable = this._cachedTaskLeaf && workspace.getLeavesOfType(TASK_VIEW_TYPE).includes(this._cachedTaskLeaf);
         if (cachedLeafAvailable && this._cachedTaskLeaf) {
@@ -3037,7 +3386,8 @@ export default class DidaFocusPlugin extends Plugin {
                 }));
             }
         }
-        await this.requestRecoverySync({ requireAutoSync: false });
+        const recoverySync = this.requestRecoverySync({ requireAutoSync: false }).catch(() => { });
+        if (options.waitForRecoverySync !== false) await recoverySync;
     }
 
     refreshTaskView() {
@@ -3139,6 +3489,16 @@ export default class DidaFocusPlugin extends Plugin {
 
     // Task Management
     async addTask(title: string, projectName: string = INBOX_PROJECT_NAME, projectId: string = "inbox", shouldSync: boolean = true, dueDate: string | null = null, schedule?: TaskScheduleInput, priority: number = 0, tags: string[] = []): Promise<DidaTask> {
+        // 新建任务也走同一套自动提醒规则（时间点 / 时间段开始 / 时间段结束）。
+        const reminders = schedule
+            ? resolveTaskRemindersForSchedule({
+                startDate: schedule.startDate ? new Date(schedule.startDate) : null,
+                dueDate: schedule.dueDate ? new Date(schedule.dueDate) : (dueDate ? new Date(dueDate) : null),
+                isAllDay: schedule.isAllDay,
+                repeatFlag: schedule.repeatFlag || null,
+                reminders: schedule.reminders
+            }, [], this.settings)
+            : [];
         const newTask: DidaTask = {
             id: Date.now().toString(),
             title: title,
@@ -3159,7 +3519,8 @@ export default class DidaFocusPlugin extends Plugin {
             timeZone: this.getUserTimeZone(),
             isFloating: false,
             isAllDay: schedule?.isAllDay ?? false,
-            repeatFlag: schedule?.repeatFlag || undefined
+            repeatFlag: schedule?.repeatFlag || undefined,
+            reminders: reminders.length > 0 ? reminders : undefined
         };
 
         this.settings.tasks = this.settings.tasks || [];
@@ -3405,6 +3766,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.settings.tasks.splice(index, 1);
         this.refreshTaskView();
         await this.saveSettings();
+        await this.removeNativeTaskProjection(task);
 
         if (deleteRemote && this.settings.accessToken && task.didaId) {
             this.deleteTaskInDidaList(task).catch(console.error);
@@ -3496,17 +3858,39 @@ export default class DidaFocusPlugin extends Plugin {
         await this.deleteTask(index, { archive: false, deleteRemote: true });
     }
 
+    private getOpenMarkdownEditorContent(path: string): string | null {
+        try {
+            const activeView: any = this.app.workspace.getActiveViewOfType(MarkdownView);
+            if (activeView?.file?.path === path && activeView.editor && typeof activeView.editor.getValue === "function") {
+                return activeView.editor.getValue();
+            }
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                const view: any = leaf.view;
+                if (view?.file?.path !== path) continue;
+                if (view.editor && typeof view.editor.getValue === "function") {
+                    return view.editor.getValue();
+                }
+            }
+        } catch (e) { }
+        return null;
+    }
+
     // Native Task Sync & Editor Integration
     initializeMarkdownTaskLink() {
         this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
             this.handleEditorChange(editor, info);
         }));
-        this.registerEvent((this.app.workspace as any).on("click", (evt: MouseEvent) => {
+        this.registerDomEvent(document, "click", (evt: MouseEvent) => {
             this.handleTaskLinkClick(evt);
-        }));
+        }, true);
         this.registerEvent(this.app.workspace.on("file-open", () => {
             this.setupDidaLinkHandler();
+            this.seedActiveEditorLinkedTaskSnapshot();
         }));
+        this.registerEvent(this.app.workspace.on("active-leaf-change", () => {
+            this.seedActiveEditorLinkedTaskSnapshot();
+        }));
+        this.app.workspace.onLayoutReady(() => this.seedAllEditorLinkedTaskSnapshots());
         this.setupDidaLinkHandler();
         this.registerObsidianProtocolHandler("dida-task", (params) => {
             let didaId: string | null = null;
@@ -3528,6 +3912,389 @@ export default class DidaFocusPlugin extends Plugin {
         });
     }
 
+    private createMarkdownTaskDisplayContext(): MarkdownTaskDisplayContext {
+        return {
+            getTagHue: (tag) => this.getTagHue(tag),
+            getProjectColor: (projectName, didaId) => {
+                try {
+                    const task = (this.settings.tasks || []).find((item) => item.didaId === didaId)
+                        || (this.settings.completedTasks || []).find((item) => item.didaId === didaId);
+                    if (task?.projectId) {
+                        const color = this.getProjectColor(task.projectId, projectName || task.projectName);
+                        if (color) return color;
+                    }
+                    const catalog = this.getProjectCatalog();
+                    const entry = catalog.find((item) => item.name === projectName);
+                    if (entry) return this.getProjectColor(entry.id, entry.name);
+                } catch (e) { }
+                return null;
+            },
+            openLinkLabel: this.t("taskView.linkedMarkdown"),
+            onScheduleClick: (anchor, parsed) => this.openMarkdownTaskSchedulePicker(anchor, parsed),
+            onPriorityClick: (anchor, parsed) => this.openMarkdownTaskPriorityMenu(anchor, parsed),
+            onProjectClick: (anchor, parsed) => this.openMarkdownTaskProjectMenu(anchor, parsed)
+        };
+    }
+
+    private openMarkdownTaskPriorityMenu(anchor: HTMLElement, parsed: ParsedTaskLine): void {
+        const didaId = parsed?.didaId;
+        if (!didaId) return;
+        const task = this.settings.tasks.find((item) => item.didaId === didaId);
+        if (!task) return;
+        const current = task.priority || 0;
+        showToggleMenu(anchor, (menu) => {
+            addTaskPriorityMenuItems(menu, this, current, async (priority) => {
+                await this.updateMarkdownTaskPriorityFromChip(didaId, priority);
+            });
+        });
+    }
+
+    private async updateMarkdownTaskPriorityFromChip(didaId: string, priority: number): Promise<void> {
+        const idx = this.settings.tasks.findIndex((item) => item.didaId === didaId);
+        if (idx === -1) return;
+        const task = this.settings.tasks[idx];
+        if ((task.priority || 0) === priority) return;
+        task.priority = priority;
+        task.updatedAt = new Date().toISOString();
+        this.refreshTaskView();
+        await this.updateMarkdownTaskLinesForTask(task);
+        await this.saveSettings();
+        if (this.settings.accessToken && task.didaId) {
+            setTimeout(async () => {
+                try { await this.updateTaskInDidaList(task); } catch (e) { }
+            }, 0);
+        }
+    }
+
+    private openMarkdownTaskProjectMenu(anchor: HTMLElement, parsed: ParsedTaskLine): void {
+        const didaId = parsed?.didaId;
+        if (!didaId) return;
+        const task = this.settings.tasks.find((item) => item.didaId === didaId);
+        if (!task) return;
+        const info = this.resolveTaskProjectInfo(task);
+        const currentProjectId = this.isInboxProject(info.id, info.name) ? "inbox" : (task.projectId || "inbox");
+        const projects = this.getAvailableProjectConfigs()
+            .filter((project) => !project.isArchived && !!project.id)
+            .map((project) => ({ id: project.id || "inbox", name: project.name }));
+        const menu = new ProjectPickerMenu({
+            plugin: this,
+            anchor,
+            projects,
+            currentProjectId,
+            onSelect: async (project) => {
+                if (project.id === currentProjectId) return;
+                await this.moveMarkdownTaskToProject(didaId, project.id, this.getProjectDisplayName(project.name));
+            }
+        });
+        menu.open();
+    }
+
+    private async moveMarkdownTaskToProject(didaId: string, projectId: string, projectName: string): Promise<void> {
+        const task = this.settings.tasks.find((item) => item.didaId === didaId);
+        if (!task) return;
+        try {
+            const pending = this.moveTaskToProject(task, projectId);
+            await pending;
+            await this.updateMarkdownTaskLinesForTask(task);
+            this.refreshMarkdownTaskDisplay();
+            new Notice(this.t("taskView.taskMovedTo", { name: projectName }));
+        } catch (error: any) {
+            new Notice(error?.message || this.t("taskView.subtaskSetFailed"));
+        }
+    }
+
+    private openMarkdownTaskSchedulePicker(anchor: HTMLElement, parsed: ParsedTaskLine): void {
+        try {
+            const didaId = parsed?.didaId;
+            if (!didaId) return;
+            const idx = this.settings.tasks.findIndex((task) => task.didaId === didaId);
+            if (idx === -1) return;
+            const task = this.settings.tasks[idx];
+            new DatePickerModal(
+                this.app,
+                task.startDate || task.dueDate || parsed.dueDate || null,
+                async (value) => {
+                    await this.updateMarkdownTaskScheduleFromChip(didaId, value);
+                },
+                anchor,
+                this,
+                idx,
+                { popupClass: "dida-sidebar-date-popup" }
+            ).open();
+        } catch (e) { }
+    }
+
+    private async updateMarkdownTaskScheduleFromChip(didaId: string, value: TaskScheduleValue | null): Promise<void> {
+        const idx = this.settings.tasks.findIndex((task) => task.didaId === didaId);
+        if (idx === -1) return;
+        const task = this.settings.tasks[idx];
+        applyTaskScheduleValueToTask(this, task, value);
+        task.updatedAt = new Date().toISOString();
+        this.refreshTaskView();
+        await this.updateMarkdownTaskLinesForTask(task);
+        await this.saveSettings();
+        if (this.settings.accessToken && task.didaId) {
+            setTimeout(async () => {
+                try { await this.updateTaskInDidaList(task); } catch (e) { }
+            }, 0);
+        }
+    }
+
+    private async updateMarkdownTaskLinesForTask(task: DidaTask): Promise<void> {
+        if (!task?.didaId) return;
+        const metadata: TaskLineMetadata = {
+            startDate: task.startDate || null,
+            dueDate: task.dueDate || null,
+            isAllDay: task.isAllDay === true,
+            priority: task.priority || 0,
+            repeatFlag: task.repeatFlag || null,
+            projectName: task.projectName !== undefined ? (task.projectName || null) : undefined
+        };
+        const prevGuard = this._isUpdatingNativeTaskStatus;
+        this._isUpdatingNativeTaskStatus = true;
+        const updateLine = (line: string): string => {
+            const parsed = parseLinkedTaskLine(line);
+            if (!parsed || parsed.didaId !== task.didaId) return line;
+            return formatLinkedTaskLine(line, metadata, this.t("common.untitledTask"));
+        };
+        try {
+            const handledPaths = new Set<string>();
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                const view: any = leaf.view;
+                const path = view?.file?.path;
+                const editor = view?.editor;
+                if (!path || !editor || typeof editor.getValue !== "function") continue;
+                handledPaths.add(path);
+                const lines = String(editor.getValue() || "").split("\n");
+                let changed = false;
+                for (let i = 0; i < lines.length; i++) {
+                    const next = updateLine(lines[i]);
+                    if (next === lines[i]) continue;
+                    lines[i] = next;
+                    changed = true;
+                    if (typeof editor.setLine === "function") editor.setLine(i, next);
+                }
+                if (changed && typeof editor.setLine !== "function" && typeof editor.setValue === "function") {
+                    editor.setValue(lines.join("\n"));
+                }
+            }
+            const files = await this.findFilesWithDidaId(task.didaId);
+            for (const file of files) {
+                if (handledPaths.has(file.path)) continue;
+                try {
+                    const content = await this.app.vault.read(file);
+                    const lines = content.split("\n");
+                    let changed = false;
+                    for (let i = 0; i < lines.length; i++) {
+                        const next = updateLine(lines[i]);
+                        if (next !== lines[i]) {
+                            lines[i] = next;
+                            changed = true;
+                        }
+                    }
+                    if (changed) await this.app.vault.modify(file, lines.join("\n"));
+                } catch (e) { }
+            }
+        } catch (e) {
+            console.warn("[DidaFocus] update markdown task schedule failed", e);
+        } finally {
+            this._isUpdatingNativeTaskStatus = prevGuard;
+        }
+    }
+
+    private findSourceTaskLineForDidaId(text: string, didaId: string): ParsedTaskLine | null {
+        if (!text || !didaId) return null;
+        for (const line of text.split(/\r?\n/)) {
+            if (!line.includes("obsidian://dida-task") || !line.includes(didaId)) continue;
+            const parsed = parseTaskLine(line);
+            if (parsed?.didaId === didaId) return parsed;
+        }
+        return null;
+    }
+
+    private decorateRenderedMarkdownTasks(el: HTMLElement, ctx: any): void {
+        try {
+            if (this.settings?.enableMarkdownTaskDidaStyle === false) return;
+            if (!el || el.classList?.contains("dida-md-task")) return;
+            const items = Array.from(el.querySelectorAll("li.task-list-item")) as HTMLElement[];
+            if (items.length === 0) return;
+            const context = this.createMarkdownTaskDisplayContext();
+            let info = typeof ctx?.getSectionInfo === "function" ? ctx.getSectionInfo(el) : null;
+            for (const item of items) {
+                if (item.classList.contains("dida-md-task")) continue;
+                const link = item.querySelector('a[href*="obsidian://dida-task"]') as HTMLAnchorElement | null;
+                if (!link) continue;
+                const href = link.getAttribute("href") || link.href || "";
+                const didaId = parseDidaTaskHref(href);
+                if (!didaId) continue;
+                let sourceInfo = info;
+                if (!sourceInfo && typeof ctx?.getSectionInfo === "function") {
+                    sourceInfo = ctx.getSectionInfo(item);
+                }
+                const parsed = this.findSourceTaskLineForDidaId(sourceInfo?.text || "", didaId);
+                if (!parsed) continue;
+                const checkbox = Array.from(item.querySelectorAll('input.task-list-item-checkbox'))
+                    .find((input) => input.closest("li") === item) as HTMLInputElement | undefined;
+                if (!checkbox) continue;
+                const nestedLists = Array.from(item.children).filter((child) => child.matches?.("ul, ol"));
+                item.classList.add("dida-md-task");
+                if (parsed.checkbox === "x") item.classList.add("is-completed");
+                const priorityClass = getTaskPriorityClassName(parsed.priority);
+                if (priorityClass) {
+                    item.classList.add(priorityClass);
+                    checkbox.classList.add(priorityClass);
+                }
+                while (item.firstChild) item.removeChild(item.firstChild);
+                checkbox.classList.add("dida-md-task-checkbox");
+                item.appendChild(checkbox);
+                const main = document.createElement("div");
+                main.className = "dida-md-task-main";
+                renderMarkdownTaskContent(main, parsed, context);
+                item.appendChild(main);
+                for (const nested of nestedLists) item.appendChild(nested);
+            }
+        } catch (e) { }
+    }
+
+    refreshMarkdownTaskDisplay(): void {
+        try {
+            this.app.workspace.trigger("css-change");
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                const view: any = leaf.view;
+                if (!view) continue;
+                try {
+                    if (view.previewMode && typeof view.previewMode.rerender === "function") {
+                        view.previewMode.rerender(true);
+                    }
+                } catch (e) { }
+                try {
+                    const cm = view.editor?.cm;
+                    if (cm?.state && typeof cm.dispatch === "function") {
+                        const head = cm.state.selection?.main?.head ?? 0;
+                        cm.dispatch({ selection: { anchor: head } });
+                    }
+                } catch (e) { }
+            }
+        } catch (e) { }
+    }
+
+    private rememberMarkdownTaskStatusIntent(didaId: string, status: number): void {
+        if (!didaId) return;
+        const now = Date.now();
+        for (const [id, intent] of this._markdownTaskStatusIntents) {
+            if (now - intent.at > 60000) this._markdownTaskStatusIntents.delete(id);
+        }
+        this._markdownTaskStatusIntents.set(didaId, { status, at: now });
+    }
+
+    private consumeMarkdownTaskStatusIntent(didaId: string): number | null {
+        const intent = this._markdownTaskStatusIntents.get(didaId);
+        if (!intent) return null;
+        this._markdownTaskStatusIntents.delete(didaId);
+        if (Date.now() - intent.at > 60000) return null;
+        return intent.status;
+    }
+
+    private clearMarkdownTaskStatusIntent(didaId: string): void {
+        this._markdownTaskStatusIntents.delete(didaId);
+    }
+
+    private async applyMarkdownLinkedTaskStatus(task: DidaTask, newStatus: number): Promise<boolean> {
+        if (!task || task.status === newStatus) return false;
+        if (newStatus === 2 && RRuleParser.hasRepeatRule(task)) {
+            const idx = this.settings.tasks.findIndex(t => t.didaId === task.didaId);
+            if (idx !== -1) {
+                const prevGuard = this._isUpdatingNativeTaskStatus;
+                this._isUpdatingNativeTaskStatus = true;
+                try {
+                    await this.toggleTask(idx);
+                    return true;
+                } catch (e) {
+                    this.updateTaskStatusDirectly(task, newStatus);
+                    return true;
+                } finally {
+                    this._isUpdatingNativeTaskStatus = prevGuard;
+                }
+            }
+        }
+        this.updateTaskStatusDirectly(task, newStatus);
+        if (this.settings.accessToken) {
+            setTimeout(async () => {
+                try {
+                    await this.toggleTaskInDidaList(task);
+                } catch (e) { }
+            }, 0);
+        }
+        return true;
+    }
+
+    private readEditorLinkedTaskStates(content: string): Map<string, number> {
+        const states = new Map<string, number>();
+        if (!content || !content.includes("obsidian://dida-task")) return states;
+        for (const linked of collectLinkedTasksFromContent(content)) {
+            if (linked.checkboxState) {
+                states.set(linked.didaId, linked.checkboxState === "x" ? 2 : 0);
+            } else if (linked.hasCompletionMarker) {
+                states.set(linked.didaId, 2);
+            }
+        }
+        return states;
+    }
+
+    private seedEditorLinkedTaskSnapshot(editor: any, path: string): void {
+        try {
+            if (!path || !editor || typeof editor.getValue !== "function") return;
+            this._editorLinkedTaskSnapshots.set(path, this.readEditorLinkedTaskStates(editor.getValue()));
+        } catch (e) { }
+    }
+
+    private seedActiveEditorLinkedTaskSnapshot(): void {
+        try {
+            const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+            const path = view?.file?.path;
+            if (view?.editor && path) this.seedEditorLinkedTaskSnapshot(view.editor, path);
+        } catch (e) { }
+    }
+
+    private seedAllEditorLinkedTaskSnapshots(): void {
+        try {
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                const view = leaf.view as any;
+                const path = view?.file?.path;
+                if (view?.editor && path) this.seedEditorLinkedTaskSnapshot(view.editor, path);
+            }
+        } catch (e) { }
+    }
+
+    private scheduleEditorLinkedTaskStatus(didaId: string, task: DidaTask, status: number): void {
+        const existingTimeout = this._markdownTaskStatusTimeouts.get(didaId);
+        if (existingTimeout !== undefined) {
+            clearTimeout(existingTimeout);
+            this._markdownTaskStatusTimeouts.delete(didaId);
+        }
+        if (task.status === status) {
+            // Ctrl+Z 把状态改回原值时，取消尚未执行的旧状态切换，避免反向覆盖。
+            this.clearMarkdownTaskStatusIntent(didaId);
+            return;
+        }
+        // 同步记住意图：即使紧接着外部插件把行改写成编号/符号列表并移走，也能按这次勾选结果同步。
+        this.rememberMarkdownTaskStatusIntent(didaId, status);
+        const timer = window.setTimeout(async () => {
+            this._markdownTaskStatusTimeouts.delete(didaId);
+            try {
+                this._isUpdatingNativeTaskStatus = true;
+                await this.applyMarkdownLinkedTaskStatus(task, status);
+                this.refreshTaskView();
+                await this.saveSettings();
+                this.clearMarkdownTaskStatusIntent(didaId);
+            } catch (e) { }
+            finally {
+                this._isUpdatingNativeTaskStatus = false;
+            }
+        }, 300);
+        this._markdownTaskStatusTimeouts.set(didaId, timer);
+    }
+
     handleEditorChange(editor: Editor, info: any) {
         try {
             if (editor && editor.getCursor && editor.getLine && !this._isUpdatingNativeTaskStatus) {
@@ -3539,109 +4306,96 @@ export default class DidaFocusPlugin extends Plugin {
                         this.showTaskSuggestions(editor, cursor);
                     }, 10);
                 }
+                const filePath = (info as any)?.file?.path || (this.app as any)?.workspace?.getActiveFile?.()?.path;
+                if (filePath) this.scheduleDidaLinkIndexSyncFromEditor(editor, filePath);
                 if (this.settings.enableNativeTaskSync) {
-                    const parsedCalloutLine = parseTaskLine(line);
-                    if (parsedCalloutLine && parsedCalloutLine.quotePrefix && parsedCalloutLine.didaId) {
-                        const didaId = parsedCalloutLine.didaId;
-                        const isCompleted = parsedCalloutLine.checkbox === "x";
-                        const task = this.settings.tasks.find(t => t.didaId === didaId);
-                        if (task) {
-                            const status = isCompleted ? 2 : 0;
-                            if (task.status !== status) {
-                                if (this._taskStatusChangeTimeout) {
-                                    clearTimeout(this._taskStatusChangeTimeout);
-                                    this._taskStatusChangeTimeout = null;
-                                }
-                                this._taskStatusChangeTimeout = window.setTimeout(async () => {
-                                    try {
-                                        this._isUpdatingNativeTaskStatus = true;
-                                        if (status === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.settings.tasks.findIndex(t => t.didaId === didaId);
-                                            if (idx !== -1) await this.toggleTask(idx);
-                                        } else {
-                                            this.updateTaskStatusDirectly(task, status);
-                                            this.refreshTaskView();
-                                            await this.saveSettings();
-                                            if (this.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try {
-                                                        await this.toggleTaskInDidaList(task);
-                                                    } catch (e) { }
-                                                }, 0);
-                                            }
-                                        }
-                                    } catch (e) { }
-                                    finally {
-                                        this._isUpdatingNativeTaskStatus = false;
-                                        this._taskStatusChangeTimeout = null;
-                                    }
-                                }, 300);
-                            }
+                    // 不能用光标所在行猜「刚改了哪一行」：在实时预览里点复选框时，光标不一定停在该行，
+                    // 而外部 mover 会紧接着把勾选行改写/移走。扫整个编辑器内容，但只处理相对基线
+                    // 真正发生变化的行，避免别处改动时用未编辑的旧 `- [ ]` 把刚完成的任务改回未完成。
+                    const content = typeof editor.getValue === "function" ? editor.getValue() : line;
+                    const currentStates = this.readEditorLinkedTaskStates(content);
+                    const snapshotKey = filePath || "__editor__";
+                    const previousStates = this._editorLinkedTaskSnapshots.get(snapshotKey);
+                    if (currentStates.size > 0 || previousStates) {
+                        const nextStates = new Map(previousStates || []);
+                        for (const [didaId, status] of currentStates) {
+                            if (previousStates && previousStates.get(didaId) === status) continue;
+                            nextStates.set(didaId, status);
+                            const task = this.settings.tasks.find(t => t.didaId === didaId);
+                            if (!task) continue;
+                            this.scheduleEditorLinkedTaskStatus(didaId, task, status);
                         }
+                        this._editorLinkedTaskSnapshots.set(snapshotKey, nextStates);
                     }
-                    const completedMatch = line.match(/^(\s*)-\s\[x\]\s.*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/i);
-                    const incompleteMatch = line.match(/^(\s*)-\s\[\s\]\s.*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/);
-                    if (completedMatch || incompleteMatch) {
-                        const didaId = (completedMatch || incompleteMatch)![2];
-                        const isCompleted = !!completedMatch;
-                        const task = this.settings.tasks.find(t => t.didaId === didaId);
-                        if (task) {
-                            const status = isCompleted ? 2 : 0;
-                            if (task.status !== status) {
-                                if (this._taskStatusChangeTimeout) {
-                                    clearTimeout(this._taskStatusChangeTimeout);
-                                    this._taskStatusChangeTimeout = null;
-                                }
-                                this._taskStatusChangeTimeout = window.setTimeout(async () => {
-                                    try {
-                                        this._isUpdatingNativeTaskStatus = true;
-                                        if (status === 2 && RRuleParser.hasRepeatRule(task)) {
-                                            const idx = this.settings.tasks.findIndex(t => t.didaId === didaId);
-                                            if (idx !== -1) await this.toggleTask(idx);
-                                        } else {
-                                            this.updateTaskStatusDirectly(task, status);
-                                            this.refreshTaskView();
-                                            await this.saveSettings();
-                                            if (this.settings.accessToken) {
-                                                setTimeout(async () => {
-                                                    try {
-                                                        await this.toggleTaskInDidaList(task);
-                                                    } catch (e) { }
-                                                }, 0);
-                                            }
-                                        }
-                                    } catch (e) { }
-                                    finally {
-                                        this._isUpdatingNativeTaskStatus = false;
-                                        this._taskStatusChangeTimeout = null;
-                                    }
-                                }, 300);
-                            }
-                        }
-                    }
-                }
-                if (this.dateChangeDebounceTimer) {
-                    clearTimeout(this.dateChangeDebounceTimer);
-                    this.dateChangeDebounceTimer = null;
-                }
-                const dateRegex = /^(\s*)-\s\[\s\]\s*(.+)📅\s*(\d{4}-\d{2}-\d{2})(.*)$/;
-                const match = line.match(dateRegex);
-                if (match) {
-                    const title = parseTaskLine(line)?.title || match[2].trim();
-                    const dateStr = match[3];
-                    const linkMatch = line.match(/\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-f0-9]+)\)/);
-                    if (linkMatch) {
-                        const didaId = linkMatch[1];
-                        if (!this.isTaskActionInProgress) {
-                            this.dateChangeDebounceTimer = window.setTimeout(() => {
-                                this.handleDateChange(didaId, dateStr, title);
-                                this.dateChangeDebounceTimer = null;
-                            }, 500);
+                    const parsedLinkedLine = parseLinkedTaskLine(line);
+                    if (parsedLinkedLine?.didaId) {
+                        const didaId = parsedLinkedLine.didaId;
+                        if (filePath) this.addDidaLinkToIndex(filePath, didaId);
+                        if (!this.isTaskActionInProgress && !this._isUpdatingNativeTaskStatus) {
+                            this.scheduleMarkdownTaskFieldSync(editor, cursor.line, didaId);
                         }
                     }
                 }
             }
         } catch (e) { }
+    }
+
+    private scheduleDidaLinkIndexSyncFromEditor(editor: Editor, path: string): void {
+        if (!path || !this.didaLinkIndexReady) return;
+        const existing = this.didaLinkIndexEditorTimers.get(path);
+        if (existing) clearTimeout(existing);
+        const timer = window.setTimeout(() => {
+            this.didaLinkIndexEditorTimers.delete(path);
+            try {
+                if (!this.didaLinkIndexReady || typeof editor.getValue !== "function") return;
+                const ids = this.extractDidaIdsFromMarkdown(editor.getValue());
+                if (this.replaceDidaLinkIndexForPath(path, ids)) {
+                    this.refreshTaskView();
+                }
+            } catch (e) { }
+        }, 60);
+        this.didaLinkIndexEditorTimers.set(path, timer);
+    }
+
+    private scheduleMarkdownTaskFieldSync(editor: Editor, lineNumber: number, didaId: string): void {
+        if (!this._markdownFieldSyncTimeouts) this._markdownFieldSyncTimeouts = new Map();
+        const timeouts = this._markdownFieldSyncTimeouts;
+        const existing = timeouts.get(didaId);
+        if (existing) clearTimeout(existing);
+        const timer = window.setTimeout(() => {
+            timeouts.delete(didaId);
+            try {
+                if (!this.settings.enableNativeTaskSync || this.isTaskActionInProgress || this._isUpdatingNativeTaskStatus) return;
+                const currentParsed = parseLinkedTaskLine(editor.getLine(lineNumber));
+                if (!currentParsed || currentParsed.didaId !== didaId) return;
+                void this.syncMarkdownTaskFieldsToTask(didaId, currentParsed);
+            } catch (e) { }
+        }, 600);
+        timeouts.set(didaId, timer);
+    }
+
+    async syncMarkdownTaskFieldsToTask(didaId: string, parsed: ParsedTaskLine): Promise<boolean> {
+        try {
+            const task = this.settings.tasks.find(t => t.didaId === didaId);
+            if (!task) return false;
+            const changes = applyParsedLineFieldChanges(task, parsed);
+            if (!changes.changed) return false;
+            task.updatedAt = new Date().toISOString();
+            if (task.status === 2) this.upsertCompletedTaskCache(task);
+            this.refreshTaskView();
+            await this.saveSettings();
+            if (this.settings.accessToken) {
+                try {
+                    await this.updateTaskInDidaList(task);
+                } catch (e) {
+                    console.warn("[DidaFocus] sync markdown field changes to Dida failed", e);
+                }
+            }
+            return true;
+        } catch (e) {
+            console.warn("[DidaFocus] apply markdown field changes failed", e);
+            return false;
+        }
     }
 
     showTaskSuggestions(editor: Editor, cursor: EditorPosition, onSelect?: (task: DidaTask) => void) {
@@ -3656,8 +4410,6 @@ export default class DidaFocusPlugin extends Plugin {
             const el = popup.element!;
             el.setCssStyles({
                 position: "fixed",
-                width: "400px",
-                maxHeight: "300px",
                 overflowY: "auto",
                 backgroundColor: "var(--background-primary)",
                 border: "1px solid var(--background-modifier-border)",
@@ -3702,20 +4454,34 @@ export default class DidaFocusPlugin extends Plugin {
             }
             if (!anchor && editorDom) anchor = editorDom.getBoundingClientRect();
 
-            const popupRect = el.getBoundingClientRect();
-            const margin = 10;
-            let nextLeft = anchor ? anchor.left : margin;
-            let nextTop = anchor ? anchor.bottom + 5 : 100;
-            if (nextTop + popupRect.height > window.innerHeight - margin) {
-                nextTop = (anchor ? anchor.top : 100) - popupRect.height - 5;
-            }
-            if (nextTop < margin) nextTop = margin;
-            if (nextLeft + popupRect.width > window.innerWidth - margin) nextLeft = window.innerWidth - popupRect.width - margin;
-            if (nextLeft < margin) nextLeft = margin;
-            el.setCssStyles({
-                left: `${Math.round(nextLeft)}px`,
-                top: `${Math.round(nextTop)}px`
-            });
+            const positionPopup = () => {
+                const doc = el.ownerDocument || document;
+                const win = doc.defaultView || window;
+                const vp = getVisibleViewport(doc, win);
+                const margin = 10;
+                el.setCssStyles({
+                    width: `${Math.min(400, Math.max(180, vp.width - margin * 2))}px`,
+                    maxHeight: `${Math.min(300, Math.max(120, vp.height - margin * 2))}px`
+                });
+                const popupRect = el.getBoundingClientRect();
+                let nextLeft = anchor ? anchor.left : vp.left + margin;
+                let nextTop = anchor ? anchor.bottom + 5 : vp.top + 100;
+                if (nextTop + popupRect.height > vp.bottom - margin) {
+                    nextTop = (anchor ? anchor.top : vp.top + 100) - popupRect.height - 5;
+                }
+                if (nextTop < vp.top + margin) nextTop = vp.top + margin;
+                if (nextTop + popupRect.height > vp.bottom - margin) {
+                    nextTop = Math.max(vp.top + margin, vp.bottom - popupRect.height - margin);
+                }
+                if (nextLeft + popupRect.width > vp.right - margin) nextLeft = vp.right - popupRect.width - margin;
+                if (nextLeft < vp.left + margin) nextLeft = vp.left + margin;
+                el.setCssStyles({
+                    left: `${Math.round(nextLeft)}px`,
+                    top: `${Math.round(nextTop)}px`
+                });
+            };
+            popup.positionOnResize = positionPopup;
+            positionPopup();
         } catch (e) { }
     }
 
@@ -3764,10 +4530,10 @@ export default class DidaFocusPlugin extends Plugin {
     async handleTaskAction(editor: Editor, cursor: EditorPosition, action: string, data: any) {
         try {
             this.isTaskActionInProgress = true;
-            // 取消可能还在防抖中的手动编辑日期同步，避免它随后用旧日期覆盖这次动作写入的新日期。
-            if (this.dateChangeDebounceTimer) {
-                clearTimeout(this.dateChangeDebounceTimer);
-                this.dateChangeDebounceTimer = null;
+            // 取消可能还在防抖中的手动编辑同步，避免它随后用旧行内容覆盖这次动作写入的新内容。
+            if (this._markdownFieldSyncTimeouts) {
+                this._markdownFieldSyncTimeouts.forEach(timer => clearTimeout(timer));
+                this._markdownFieldSyncTimeouts.clear();
             }
             const line = editor.getLine(cursor.line);
             if (action === "date") {
@@ -3792,6 +4558,7 @@ export default class DidaFocusPlugin extends Plugin {
                 const parsed = parseTaskLine(line);
                 if (parsed?.didaId) {
                     const didaId = parsed.didaId;
+                    await this.prepareMarkdownTaskUnlink(didaId);
                     const newLine = formatTaskLine(line, { didaId: null, disconnected: false }, this.t("common.untitledTask"));
                     if (newLine !== line) editor.setLine(cursor.line, newLine);
                     if (action === "unlinkDelete") {
@@ -3807,10 +4574,9 @@ export default class DidaFocusPlugin extends Plugin {
                         }
                     }
                 }
-            } else if (action === "search") {
-                this.showTaskSuggestions(editor, cursor, (task) => {
-                    this.linkTaskToLine(editor, cursor, task);
-                });
+            } else if (action === "locate") {
+                const parsed = parseTaskLine(line);
+                if (parsed?.didaId) this.openTaskDetails(parsed.didaId);
             } else if (action === "selectTask") {
                 if (data && data.task) {
                     this.linkTaskToLine(editor, cursor, data.task);
@@ -3875,7 +4641,8 @@ export default class DidaFocusPlugin extends Plugin {
                         priority: parsedLine.priority,
                         repeatFlag: parsedLine.repeatFlag as any,
                         projectId,
-                        parentId
+                        parentId,
+                        tags: parsedLine.hasTagsSection ? parsedLine.tags : undefined
                     });
                     if (created && created.id) {
                         editor.setLine(cursor.line, formatTaskLine(line, { didaId: created.id, disconnected: false }, this.t("common.untitledTask")));
@@ -3906,7 +4673,8 @@ export default class DidaFocusPlugin extends Plugin {
                             projectColor: "#F18181",
                             projectClosed: false,
                             projectPermission: "write",
-                            parentId: created.parentId !== undefined ? created.parentId || null : parentId
+                            parentId: created.parentId !== undefined ? created.parentId || null : parentId,
+                            tags: parsedLine.tags.slice()
                         };
                         this.settings.tasks.push(task);
                         await this.saveSettings();
@@ -4006,6 +4774,7 @@ export default class DidaFocusPlugin extends Plugin {
         if (typeof metadata.repeatFlag === "string") data.repeatFlag = metadata.repeatFlag;
         if (metadata.projectId && metadata.projectId !== "inbox") data.projectId = metadata.projectId;
         if (metadata.parentId) data.parentId = metadata.parentId;
+        if (Array.isArray(metadata.tags) && metadata.tags.length > 0) data.tags = normalizeTaskTags(metadata.tags);
         try {
             const res = await this.apiClient.makeAuthenticatedRequest(this.apiClient.buildApiUrl("/task"), {
                 method: "POST",
@@ -4168,7 +4937,8 @@ export default class DidaFocusPlugin extends Plugin {
                     // 去除 📅 日期后缀（防万一）
                     cleanTitle = cleanTitle.replace(/\s*📅\s*\d{4}-\d{2}-\d{2}\s*/g, "").trim();
                     cleanTitle = cleanTitle.replace(/\s*\[[0-9]{1,2}:[0-9]{2}\s*-\s*[0-9]{1,2}:[0-9]{2}\]\s*/g, "").trim();
-                    cleanTitle = cleanTitle.replace(/\s*🔁\s*every.*?(?=\s+(?:📅|🔴|🟡|🔵|⚪|🚩|\^)|$)/g, "").trim();
+                    cleanTitle = cleanTitle.replace(/\s*🔁\s*every.*?(?=\s+(?:📅|🔴|🟡|🔵|⚪|🚩|🏷️?|\^)|$)/g, "").trim();
+                    cleanTitle = cleanTitle.replace(/\s*🏷\uFE0F?(?:\s+#[^\s#]+)*\s*/g, " ").trim();
                     cleanTitle = cleanTitle.replace(/🔴|🟡|🔵|⚪/g, "").trim();
                     cleanTitle = cleanTitle.replace(/\s+\^(?:\[[^\]]+\]|[^\s]+)/g, "").replace(/\s+/g, " ").trim();
                     task.title = cleanTitle;
@@ -4211,9 +4981,10 @@ export default class DidaFocusPlugin extends Plugin {
 
     handleTaskLinkClick(evt: MouseEvent) {
         const target = evt.target as HTMLElement;
-        if (target.tagName === "A" && (target as HTMLAnchorElement).href && (target as HTMLAnchorElement).href.includes("obsidian://dida-task/")) {
-            const didaId = (target as HTMLAnchorElement).href.split("obsidian://dida-task/")[1];
-            this.openTaskDetails(didaId);
+        const anchor = target?.closest?.("a") as HTMLAnchorElement | null;
+        const hrefDidaId = anchor ? parseDidaTaskHref(anchor.href || anchor.getAttribute("href") || "") : null;
+        if (hrefDidaId) {
+            this.openTaskDetails(hrefDidaId);
             evt.preventDefault();
             evt.stopPropagation();
         } else {
@@ -4273,16 +5044,30 @@ export default class DidaFocusPlugin extends Plugin {
         return changed;
     }
 
+    private addDidaLinkToIndex(path: string, didaId: string): void {
+        if (!this.didaLinkIndexReady || !path || !didaId) return;
+        const prevIds = this.didaLinkPathToIds.get(path);
+        if (prevIds?.has(didaId)) return;
+        const nextIds = new Set(prevIds || []);
+        nextIds.add(didaId);
+        if (this.replaceDidaLinkIndexForPath(path, nextIds)) {
+            this.refreshTaskView();
+        }
+    }
+
     private ensureDidaLinkIndex(): Promise<void> {
         if (this.didaLinkIndexReady) return Promise.resolve();
         if (this.didaLinkIndexPromise) return this.didaLinkIndexPromise;
         const build = (async () => {
             const idToPaths = new Map<string, Set<string>>();
             const pathToIds = new Map<string, Set<string>>();
+            const entries: Array<{ path: string; links: ReturnType<typeof collectLinkedTasksFromContent> }> = [];
+            const failedPaths = new Set<string>();
             const files = this.app.vault.getMarkdownFiles();
             await Promise.all(files.map(async (file) => {
                 try {
                     const content = await this.app.vault.cachedRead(file);
+                    entries.push({ path: file.path, links: collectLinkedTasksFromContent(content) });
                     const ids = this.extractDidaIdsFromMarkdown(content);
                     if (ids.size === 0) return;
                     pathToIds.set(file.path, ids);
@@ -4294,11 +5079,24 @@ export default class DidaFocusPlugin extends Plugin {
                         }
                         paths.add(file.path);
                     }
-                } catch (e) { }
+                } catch (e) {
+                    failedPaths.add(file.path);
+                }
             }));
             this.didaLinkIdToPaths = idToPaths;
             this.didaLinkPathToIds = pathToIds;
+            let removedLinks: NativeTaskLinkRecord[] = [];
+            if (this.localDeletionTracker && this.settings) {
+                try {
+                    removedLinks = await this.localDeletionTracker.seedTaskLinksForFiles(entries, failedPaths);
+                } catch (e) { }
+            }
             this.didaLinkIndexReady = true;
+            if (removedLinks.length > 0 && this.settings) {
+                setTimeout(() => {
+                    void this.handleRemovedMarkdownTaskLinks(removedLinks).catch(() => { });
+                }, 1200);
+            }
         })();
         this.didaLinkIndexPromise = build.finally(() => {
             this.didaLinkIndexPromise = null;
@@ -4341,12 +5139,22 @@ export default class DidaFocusPlugin extends Plugin {
         try {
             content = await this.app.vault.cachedRead(file);
         } catch (e) {
-            content = "";
+            return;
         }
         if (!this.didaLinkIndexReady) return;
         const ids = this.extractDidaIdsFromMarkdown(content);
         if (this.replaceDidaLinkIndexForPath(file.path, ids)) {
             this.refreshTaskView();
+        }
+        if (this.localDeletionTracker && this.settings) {
+            try {
+                const removed = await this.localDeletionTracker.synchronizeTaskLinksForFile(file.path, collectLinkedTasksFromContent(content));
+                if (removed.length > 0) {
+                    await this.handleRemovedMarkdownTaskLinks(removed);
+                }
+            } catch (e) {
+                console.warn("[DidaFocus] failed to update native task link index", e);
+            }
         }
     }
 
@@ -4361,6 +5169,18 @@ export default class DidaFocusPlugin extends Plugin {
         if (this.replaceDidaLinkIndexForPath(file.path, new Set())) {
             this.refreshTaskView();
         }
+        if (this.localDeletionTracker && this.settings) {
+            void (async () => {
+                try {
+                    const removed = await this.localDeletionTracker.removeTaskLinksForFile(file.path);
+                    if (removed.length > 0) {
+                        await this.handleRemovedMarkdownTaskLinks(removed);
+                    }
+                } catch (e) {
+                    console.warn("[DidaFocus] failed to handle deleted markdown file links", e);
+                }
+            })();
+        }
     }
 
     private renameDidaLinkIndexFile(file: TAbstractFile, oldPath: string): void {
@@ -4372,6 +5192,9 @@ export default class DidaFocusPlugin extends Plugin {
         }
         if (this.replaceDidaLinkIndexForPath(oldPath, new Set())) {
             this.refreshTaskView();
+        }
+        if (file instanceof TFile && file.extension === "md") {
+            this.localDeletionTracker?.renameTaskLinksForFile(oldPath, file.path);
         }
         this.scheduleDidaLinkIndexUpdate(file);
     }
@@ -4533,6 +5356,7 @@ export default class DidaFocusPlugin extends Plugin {
 
     async deleteDidaIdFromMarkdown(didaId: string) {
         try {
+            await this.prepareMarkdownTaskUnlink(didaId);
             this._isUpdatingNativeTaskStatus = true;
             const files = await this.findFilesWithDidaId(didaId);
             if (files.length > 0) {
@@ -4556,7 +5380,8 @@ export default class DidaFocusPlugin extends Plugin {
     openTaskDetails(didaId: string) {
         const task = this.settings.tasks.find(t => t.didaId === didaId);
         if (task) {
-            this.openTaskViewWithCache().then(() => {
+            // 链接定位只依赖本地缓存，恢复同步放后台跑，别让网络请求阻塞跳转。
+            this.openTaskViewWithCache({ waitForRecoverySync: false }).then(() => {
                 this.showTaskDetailsInView(task);
             }).catch(() => {
                 this.showTaskDetailsInView(task);
@@ -4567,7 +5392,16 @@ export default class DidaFocusPlugin extends Plugin {
     }
 
     showTaskDetailsInView(task: DidaTask, retried = false) {
-        const el = document.querySelector(`[data-task-id="${task.id}"]`) as HTMLElement | null;
+        const taskView = this.getTaskViewSafely();
+        if (taskView && typeof (taskView as any).revealTask === "function") {
+            (taskView as any).revealTask(task);
+        }
+        const findTaskElement = () => document.querySelector(`[data-task-id="${task.id}"]`) as HTMLElement | null;
+        let el = findTaskElement();
+        if (!el && taskView && typeof (taskView as any).revealTaskInCalendarDay === "function"
+            && (taskView as any).revealTaskInCalendarDay(task)) {
+            el = findTaskElement();
+        }
         if (!el) {
             if (retried) return;
             this.refreshTaskView();
@@ -4575,6 +5409,7 @@ export default class DidaFocusPlugin extends Plugin {
             return;
         }
         if (el.classList.contains("dida-timeline-task-item")) {
+            this.scrollTaskElementIntoView(el);
             const modal = this.getTimelineModalSafely();
             if (modal && modal.toggleTimelineTaskDetails) {
                 modal.toggleTimelineTaskDetails(el, task);
@@ -4585,8 +5420,23 @@ export default class DidaFocusPlugin extends Plugin {
             return;
         }
         const view = this.getTaskViewSafely();
-        if (view && view.toggleTaskDetails) view.toggleTaskDetails(el, task);
+        if (view && view.toggleTaskDetails) {
+            // 详情浮层在锚点位于视口外时会立即自关（月视图/长列表），必须先同步滚到可见区域再打开；
+            // 不能用默认行为，容器有 scroll-behavior: smooth 时这里还是旧位置，浮层会当场自关。
+            this.scrollTaskElementIntoView(el);
+            view.toggleTaskDetails(el, task, "task-tab", { ensureOpen: true });
+        }
         this.scrollToTaskItem(el);
+    }
+
+    private scrollTaskElementIntoView(el: HTMLElement) {
+        try {
+            el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" as ScrollBehavior });
+            return;
+        } catch (e) { }
+        try {
+            el.scrollIntoView({ block: "center", inline: "nearest" });
+        } catch (e) { }
     }
 
     getTaskViewSafely(): TaskView | null {
@@ -4642,9 +5492,10 @@ export default class DidaFocusPlugin extends Plugin {
             mutations.forEach(mutation => {
                 mutation.addedNodes.forEach(node => {
                     if (node.nodeType === Node.ELEMENT_NODE) {
-                        (node as HTMLElement).querySelectorAll('a[href*="obsidian://dida-task/"]').forEach(link => {
+                        (node as HTMLElement).querySelectorAll('a[href*="obsidian://dida-task"]').forEach(link => {
+                            const didaId = parseDidaTaskHref((link as HTMLAnchorElement).href || link.getAttribute("href") || "");
+                            if (!didaId) return;
                             link.addEventListener("click", evt => {
-                                const didaId = (link as HTMLAnchorElement).href.split("obsidian://dida-task/")[1];
                                 this.openTaskDetails(didaId);
                                 evt.preventDefault();
                                 evt.stopPropagation();

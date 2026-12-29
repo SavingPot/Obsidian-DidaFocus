@@ -62,7 +62,18 @@ export class SyncFailureModal extends Modal {
         }
 
         const actions = contentEl.createDiv("dida-focus-failure-actions");
-        if (!colorOnly) {
+        if (colorOnly) {
+            const retry = actions.createEl("button", {
+                text: this.plugin.t("modal.colorFetchFailure.retry"),
+                cls: "mod-cta"
+            });
+            retry.addEventListener("click", async () => {
+                retry.disabled = true;
+                // 颜色接口失败没有可重试的队列项，直接再跑一次手动同步重新拉取颜色。
+                this.close();
+                await this.plugin.safeManualSync();
+            });
+        } else {
             const retry = actions.createEl("button", {
                 text: this.plugin.t("modal.syncFailure.retry"),
                 cls: "mod-cta"

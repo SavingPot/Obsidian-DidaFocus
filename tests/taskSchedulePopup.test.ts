@@ -26,6 +26,7 @@ class FakeElement {
     parent: FakeElement | null = null;
     className = "";
     styles: Record<string, string> = {};
+    style: Record<string, string> = {};
     onclick: ((event?: unknown) => void) | null = null;
     listeners = new Map<string, Set<(event?: unknown) => void>>();
 
@@ -125,7 +126,7 @@ popup.open(container => {
     container.createDiv("calendar-content");
 });
 assert.ok(popup.container, "popup container should remain mounted after a successful render");
-assert.equal(body.children.length, 2, "overlay and popup should both be mounted");
+assert.equal(body.children.length, 1, "popup should mount without a dim overlay by default");
 const inside = popup.container!.children[0];
 emitDocument("pointerdown", { target: inside });
 assert.ok(popup.container, "clicking inside the popup should keep it open");
@@ -152,6 +153,15 @@ assert.equal(body.children.length, 1, "an overlay-free popup should only mount i
 emitDocument("pointerdown", { target: new FakeElement() });
 assert.equal(body.children.length, 0, "an overlay-free popup should close when clicking elsewhere");
 
+// 再次点击同一个触发按钮应折叠已打开的日期选择浮层，而不是重新打开
+const trigger = new FakeElement();
+const firstTogglePopup = new ScopedPopup(trigger as any, scope as any, "", false);
+firstTogglePopup.open(container => container.createDiv("calendar-content"));
+assert.equal(body.children.length, 1);
+const secondTogglePopup = new ScopedPopup(trigger as any, scope as any, "", false);
+secondTogglePopup.open(container => container.createDiv("calendar-content"));
+assert.equal(body.children.length, 0, "clicking the same trigger should toggle the popup closed");
+
 const blurredPopup = new ScopedPopup(null, scope as any);
 blurredPopup.open(container => container.createDiv("calendar-content"));
 emitWindow("blur");
@@ -174,11 +184,43 @@ assert.equal(listeners.get("pointerdown")?.size || 0, 0, "outside-click listener
 assert.equal(listeners.get("visibilitychange")?.size || 0, 0, "visibility listeners should be removed after close");
 assert.equal(windowListeners.get("blur")?.size || 0, 0, "window blur listeners should be removed after close");
 
-// 遮罩点按关闭（attachBackdropDismiss：touchstart 先 preventDefault 再关闭）
-const backdropPopup = new ScopedPopup(null, scope as any);
+// 显式启用遮罩时，遮罩点按关闭（attachBackdropDismiss：touchstart 先 preventDefault 再关闭）
+const backdropPopup = new ScopedPopup(null, scope as any, "", true);
 backdropPopup.open(container => container.createDiv("calendar-content"));
 const backdropEl = body.children[0] as FakeElement;
 backdropEl.dispatch("touchstart", { preventDefault() { } });
 assert.equal(body.children.length, 0, "tapping the overlay should close the popup");
 
+
+// 可视视口缩小（手机键盘弹出）时重定位浮层而不是关闭
+const visualViewportListeners = new Map<string, Set<unknown>>();
+const visualViewport = {
+    width: 400,
+    height: 600,
+    offsetTop: 0,
+    offsetLeft: 0,
+    scale: 1,
+    addEventListener(type: string, listener: unknown) {
+        if (!visualViewportListeners.has(type)) visualViewportListeners.set(type, new Set());
+        visualViewportListeners.get(type)!.add(listener);
+    },
+    removeEventListener(type: string, listener: unknown) {
+        visualViewportListeners.get(type)?.delete(listener);
+    }
+};
+(globalThis as any).window.visualViewport = visualViewport;
+const keyboardPopup = new ScopedPopup(null, scope as any);
+keyboardPopup.open(container => container.createDiv("calendar-content"));
+assert.ok(keyboardPopup.container);
+visualViewport.height = 320;
+for (const listener of visualViewportListeners.get("resize") || []) (listener as () => void)();
+assert.ok(keyboardPopup.container, "visual viewport shrink should not close the schedule popup");
+assert.equal(keyboardPopup.container!.styles.maxHeight, "304px", "popup height should follow the visible viewport");
+keyboardPopup.close();
+assert.equal(body.children.length, 0);
+assert.equal(visualViewportListeners.get("resize")?.size || 0, 0, "visualViewport listeners should be removed after close");
+assert.equal(windowListeners.get("resize")?.size || 0, 0, "window resize listeners should be removed after close");
+delete (globalThis as any).window.visualViewport;
+
 console.log("Task schedule popup tests passed");
+

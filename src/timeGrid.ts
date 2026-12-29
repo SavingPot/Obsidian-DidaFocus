@@ -2,8 +2,8 @@ import { calendarDayDiff, formatRelativeDayLabel, RelativeDayLabelOptions } from
 
 export const TIME_GRID_STEP_MINUTES = 15;
 export const MIN_TIME_BLOCK_MINUTES = TIME_GRID_STEP_MINUTES;
-/** 单点任务块的视觉半高（分钟）：块以时刻为中心，默认排版下总高约 45 分钟。 */
-export const POINT_TIME_BLOCK_VISUAL_HALF_MINUTES = TIME_GRID_STEP_MINUTES * 1.5;
+/** 单点任务块的视觉高度（分钟）：块顶边对齐时刻线，默认排版下向下延伸约 45 分钟。 */
+export const POINT_TIME_BLOCK_VISUAL_MINUTES = TIME_GRID_STEP_MINUTES * 3;
 
 export function snapMinutes(minutes: number, mode: "nearest" | "ceil" | "floor" = "nearest"): number {
     const ratio = minutes / TIME_GRID_STEP_MINUTES;
@@ -159,8 +159,8 @@ export function getTimeGridTaskSegment(
 /**
  * 两个定时任务在时间块视图里是否会冲突（需要分列）。常规任务按有效区间
  * （只有截止时间/倒置区间走最小块）严格相交判断；单点时间任务（start == due）
- * 的渲染块以 due 时刻为中心（CSS translateY(-50%)），内容高度远大于 15 分钟，
- * 因此按 `POINT_TIME_BLOCK_VISUAL_HALF_MINUTES` 上下扩展后的视觉区间参与碰撞：
+ * 的渲染块顶边对齐 due 时刻线，内容高度远大于 15 分钟，因此按
+ * `POINT_TIME_BLOCK_VISUAL_MINUTES` 从 due 向下延伸后的视觉区间参与碰撞：
  * 相隔 15/30 分钟的单点任务会叠在一起，相隔 45 分钟（两段刚好相接）则不冲突。
  */
 export function doTimeGridTasksOverlap(a: TimeGridTaskLike, b: TimeGridTaskLike): boolean {
@@ -171,13 +171,13 @@ export function doTimeGridTasksOverlap(a: TimeGridTaskLike, b: TimeGridTaskLike)
     const aEnd = aRange.due.getTime();
     const bStart = bRange.start.getTime();
     const bEnd = bRange.due.getTime();
-    const halfSpanMs = POINT_TIME_BLOCK_VISUAL_HALF_MINUTES * 60000;
+    const pointSpanMs = POINT_TIME_BLOCK_VISUAL_MINUTES * 60000;
     const aIsPoint = isPointTimeGridTask(a);
     const bIsPoint = isPointTimeGridTask(b);
-    const aVisualStart = aIsPoint ? aEnd - halfSpanMs : aStart;
-    const aVisualEnd = aIsPoint ? aEnd + halfSpanMs : aEnd;
-    const bVisualStart = bIsPoint ? bEnd - halfSpanMs : bStart;
-    const bVisualEnd = bIsPoint ? bEnd + halfSpanMs : bEnd;
+    const aVisualStart = aIsPoint ? aEnd : aStart;
+    const aVisualEnd = aIsPoint ? aEnd + pointSpanMs : aEnd;
+    const bVisualStart = bIsPoint ? bEnd : bStart;
+    const bVisualEnd = bIsPoint ? bEnd + pointSpanMs : bEnd;
     return aVisualStart < bVisualEnd && bVisualStart < aVisualEnd;
 }
 
@@ -379,7 +379,7 @@ export function layoutTimeGridColumns<T>(
 
 /**
  * 任务块在网格坐标系里的视觉纵向区间（分钟，可超出 0~1440）。
- * `contentHeightMinutes` 为实测块高换算的分钟数：单点块以 due 为中心上下各半高；
+ * `contentHeightMinutes` 为实测块高换算的分钟数：单点块顶边对齐 due 时刻线并向下延伸；
  * 区间块从 start 向下渲染，短区间会因 `min-height: max-content` 向下溢出。
  */
 export function getTimeGridTaskVisualInterval(
@@ -393,11 +393,7 @@ export function getTimeGridTaskVisualInterval(
     const measured = Number.isFinite(contentHeightMinutes) ? Math.max(0, contentHeightMinutes) : 0;
     const height = Math.max(segment.end - segment.start, measured);
     if (isPointTimeGridTask(task)) {
-        const range = getTimeGridTaskRange(task);
-        if (!range) return null;
-        const windowStartMs = getTimeGridRange(gridDate, startHour).start.getTime();
-        const center = (range.due.getTime() - windowStartMs) / 60000;
-        return { start: center - height / 2, end: center + height / 2 };
+        return { start: segment.end, end: segment.end + height };
     }
     return { start: segment.start, end: segment.start + height };
 }

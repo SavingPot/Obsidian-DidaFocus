@@ -146,6 +146,7 @@
 - 提交信息 `type(scope): summary`（feat/fix/docs/chore…）。
 - 修改涉及多个独立逻辑点（如多个独立 bug、功能与文档调整）时，尽量拆成多个原子 commit，每个 commit 只做一件事、可单独理解与回滚，不要把互不相关的改动混在同一个 commit 里。
 - 提交前跑完 §5 验证；只暂存本次相关文件，不夹带无关改动。
+- **禁止不看工作区就 `git add -A` / `git add .`**：commit 前先检查 `git status` 和 diff，确认哪些是本次会话改的、哪些是人类开发者或其他 Agent 留下的未提交改动（尤其是同一文件里的混合改动，必要时用 `git add -p` 只挑本次 hunk，或用 stash 暂存后恢复，不能丢弃这些改动）。只暂存本次会话相关的改动，commit message 也必须根据本次会话实际改了什么来写，不能把工作区里其他人的 WIP 一起提交或混进描述。
 - 未经明确同意，不要 commit / push / 打 tag / 建 Release；用户说「合并」或「提 PR」即视为授权对应的 commit/push。
 
 ### 6.3 用户说「合并」（没提 PR）时
@@ -192,6 +193,7 @@
   2. **官方 web bundle**：从 `https://ticktick.com/webapp` 抓取含 `TT_SKIP` / `FORGETTINGCURVE` 的 JS chunk，与 App 逻辑互证（如 `RepeatUtils.isOfficialWorkDayRepeat`）。
   3. **OpenAPI**：`developer.ticktick.com` 的任务字段模型（`repeatFlag`、`repeatFrom` 等）；第三方 SDK（dida365-cli、ticktick-sdk）的模型定义可交叉验证。
 - **apk-res/**：放解包/反编译产物的本地目录，**已在 `.gitignore` 屏蔽，不要提交**（体积大、有版权）。
+- **分析时顺手维护 `apk-res/CODE_MAP.md`**：每次为了排查某个行为去读 APK / web bundle 时，必须把本次新确认（或修正）的混淆类映射补进 `apk-res/CODE_MAP.md`——写清混淆名/实际类、职责、关键字段/方法、依据（调用方或文件内证据）、置信度（高/中/低）和日期；没有证据的猜测放到「待确认 / TODO」，不要写成结论。CODE_MAP 同样在 `apk-res/` 下、不入库，无需提交。
 - **制作流程（必须先征得用户同意，不要自动创建）**：
   ```bash
   mkdir -p apk-res && cd apk-res

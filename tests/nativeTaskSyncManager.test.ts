@@ -143,6 +143,12 @@ async function run() {
     );
     assert.equal(manager.findParentTask(nestedCodeBlockContent, "CodeBlock.md", 4)?.didaId, "codeParent123");
 
+    const tagged = manager.detectNativeTasks("- [ ] 带标签 [🔗Dida](obsidian://dida-task?didaId=tag123) 📅 2026-06-24 🏷️ #工作 #a%20b", "Tags.md");
+    assert.equal(tagged.length, 1);
+    assert.equal(tagged[0].title, "带标签");
+    assert.deepEqual(tagged[0].tags, ["工作", "a b"]);
+    assert.equal(tagged[0].hasTagsSection, true);
+
     (globalThis as any).window.offline();
     assert.equal(manager.getNetworkStatus(), false);
     (globalThis as any).window.online();

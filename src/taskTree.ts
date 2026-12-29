@@ -1,5 +1,5 @@
 import { formatTaskLineFromTask } from "./taskLineFormat";
-import { DidaTask } from "./types";
+import { DidaTask, DidaTaskSortMode } from "./types";
 
 export interface DidaTaskTreeNode {
     task: DidaTask;
@@ -138,39 +138,85 @@ function getTaskScheduleSortInfo(task: DidaTask): TaskScheduleSortInfo | null {
     return { start: startMs, day: day.getTime(), due, isAllDay: task.isAllDay === true };
 }
 
-export function sortDidaTasksForTree(tasks: DidaTask[]): DidaTask[] {
-    return tasks.slice().sort((a, b) => {
-        // 与官方按日期排序一致：有日期的在前、无日期的最后；先比日期，
-        // 同一天里定时任务排在全天任务之前，再比开始/截止时间。
-        const infoA = getTaskScheduleSortInfo(a);
-        const infoB = getTaskScheduleSortInfo(b);
-        if (infoA && infoB) {
-            if (infoA.day !== infoB.day) return infoA.day - infoB.day;
-            if (infoA.isAllDay !== infoB.isAllDay) return infoA.isAllDay ? 1 : -1;
-            const firstA = infoA.isAllDay ? (infoA.due ?? infoA.start) : infoA.start;
-            const firstB = infoB.isAllDay ? (infoB.due ?? infoB.start) : infoB.start;
-            if (firstA !== firstB) return firstA - firstB;
-            if (!infoA.isAllDay && !infoB.isAllDay) {
-                const dueA = infoA.due ?? infoA.start;
-                const dueB = infoB.due ?? infoB.start;
-                if (dueA !== dueB) return dueA - dueB;
-            }
-        } else if (infoA) {
-            return -1;
-        } else if (infoB) {
-            return 1;
-        }
-
-        // 同一时间点（或都无日期）再按滴答的手动顺序（sortOrder 升序），最后按标题。
-        const orderA = typeof a.sortOrder === "number" ? a.sortOrder : Number.MAX_SAFE_INTEGER;
-        const orderB = typeof b.sortOrder === "number" ? b.sortOrder : Number.MAX_SAFE_INTEGER;
-        if (orderA !== orderB) return orderA - orderB;
-
-        return (a.title || "").localeCompare(b.title || "");
-    });
+/** 把设置里的排列方式收敛到合法值；缺省 / 非法值按「按时间安排」。 */
+export function normalizeDidaTaskSortMode(value: unknown): DidaTaskSortMode {
+    return value === "created" || value === "priority" ? value : "schedule";
 }
 
-export function buildDidaTaskTreeIndex(tasks: DidaTask[]): DidaTaskTreeIndex {
+/** 与官方按日期排序一致：有日期的在前、无日期的最后；同一天定时任务在全天任务之前。 */
+function compareDidaTasksBySchedule(a: DidaTask, b: DidaTask): number {
+    const infoA = getTaskScheduleSortInfo(a);
+    const infoB = getTaskScheduleSortInfo(b);
+    if (infoA && infoB) {
+        if (infoA.day !== infoB.day) return infoA.day - infoB.day;
+        if (infoA.isAllDay !== infoB.isAllDay) return infoA.isAllDay ? 1 : -1;
+        const firstA = infoA.isAllDay ? (infoA.due ?? infoA.start) : infoA.start;
+        const firstB = infoB.isAllDay ? (infoB.due ?? infoB.start) : infoB.start;
+        if (firstA !== firstB) return firstA - firstB;
+        if (!infoA.isAllDay && !infoB.isAllDay) {
+            const dueA = infoA.due ?? infoA.start;
+            const dueB = infoB.due ?? infoB.start;
+            if (dueA !== dueB) return dueA - dueB;
+        }
+    } else if (infoA) {
+        return -1;
+    } else if (infoB) {
+        return 1;
+    }
+
+    // 同一时间点（或都无日期）再按滴答的手动顺序（sortOrder 升序），最后按标题。
+    const orderA = typeof a.sortOrder === "number" ? a.sortOrder : Number.MAX_SAFE_INTEGER;
+    const orderB = typeof b.sortOrder === "number" ? b.sortOrder : Number.MAX_SAFE_INTEGER;
+    if (orderA !== orderB) return orderA - orderB;
+
+    return (a.title || "").localeCompare(b.title || "");
+}
+
+/** 创建时间戳（毫秒）：createdAt → createdTime → 本地 id（Date.now）→ Mongo ObjectId 时间。 */
+function getTaskCreatedTime(task: DidaTask): number | null {
+    for (const raw of [task.createdAt, (task as any).createdTime]) {
+        if (!raw) continue;
+        if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+        const parsed = new Date(raw).getTime();
+        if (Number.isFinite(parsed)) return parsed;
+    }
+    const id = String(task.id || "");
+    if (/^\d{11,}$/.test(id)) {
+        const value = Number(id);
+        if (Number.isFinite(value)) return value;
+    }
+    if (/^[0-9a-fA-F]{24}$/.test(id)) {
+        return parseInt(id.slice(0, 8), 16) * 1000;
+    }
+    return null;
+}
+
+function compareDidaTasks(a: DidaTask, b: DidaTask, mode: DidaTaskSortMode): number {
+    if (mode === "priority") {
+        // 重要度高的在前；同级再按时间安排。
+        const priorityA = typeof a.priority === "number" ? a.priority : 0;
+        const priorityB = typeof b.priority === "number" ? b.priority : 0;
+        if (priorityA !== priorityB) return priorityB - priorityA;
+        return compareDidaTasksBySchedule(a, b);
+    }
+    if (mode === "created") {
+        // 滴答的「按创建时间」用于查看最近添加的任务：新的在前。
+        const timeA = getTaskCreatedTime(a);
+        const timeB = getTaskCreatedTime(b);
+        if (timeA !== null && timeB !== null && timeA !== timeB) return timeB - timeA;
+        if (timeA !== null && timeB === null) return -1;
+        if (timeA === null && timeB !== null) return 1;
+        return compareDidaTasksBySchedule(a, b);
+    }
+    return compareDidaTasksBySchedule(a, b);
+}
+
+export function sortDidaTasksForTree(tasks: DidaTask[], mode: DidaTaskSortMode = "schedule"): DidaTask[] {
+    const sortMode = normalizeDidaTaskSortMode(mode);
+    return tasks.slice().sort((a, b) => compareDidaTasks(a, b, sortMode));
+}
+
+export function buildDidaTaskTreeIndex(tasks: DidaTask[], mode: DidaTaskSortMode = "schedule"): DidaTaskTreeIndex {
     const taskKeys = new Set<string>();
     const taskAliasesByKey = new Map<string, string[]>();
     const childrenByParentId = new Map<string, DidaTask[]>();
@@ -212,11 +258,11 @@ export function buildDidaTaskTreeIndex(tasks: DidaTask[]): DidaTaskTreeIndex {
     }
 
     for (const [parentId, children] of childrenByParentId.entries()) {
-        childrenByParentId.set(parentId, sortDidaTasksForTree(children));
+        childrenByParentId.set(parentId, sortDidaTasksForTree(children, mode));
     }
 
     return {
-        roots: sortDidaTasksForTree(roots),
+        roots: sortDidaTasksForTree(roots, mode),
         childrenByParentId
     };
 }
@@ -255,14 +301,15 @@ export function flattenDidaTaskTree(node: DidaTaskTreeNode): DidaTaskTreeNode[] 
     return out;
 }
 
-export function buildDidaTaskDragPayload(task: DidaTask, allTasks: DidaTask[], baseIndent: string = "", untitledLabel: string = "无标题任务"): string {
+export function buildDidaTaskDragPayload(task: DidaTask, allTasks: DidaTask[], baseIndent: string = "", untitledLabel: string = "无标题任务", options?: { trailingNewline?: boolean }): string {
     if (!task || !task.didaId) return "";
     const index = buildDidaTaskTreeIndex(allTasks || []);
     const node = buildDidaTaskTreeNode(task, index.childrenByParentId);
     const lines = flattenDidaTaskTree(node)
         .map((item) => formatTaskLineFromTask(item.task, baseIndent + "\t".repeat(item.depth), "", untitledLabel))
         .filter(Boolean);
-    return lines.join("\n");
+    if (!lines.length) return "";
+    return `${lines.join("\n")}${options?.trailingNewline ? "\n" : ""}`;
 }
 
 export function getDidaTaskPath(task: DidaTask, allTasks: DidaTask[], untitledLabel: string = "无标题任务"): string {

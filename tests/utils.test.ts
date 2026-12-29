@@ -13,6 +13,9 @@ const {
     normalizePomodoroPresetMinutes,
     normalizePomodoroCompletionHistory,
     getTimerRemainingSeconds,
+    getMobileBottomInset,
+    getVisibleViewport,
+    ensureFocusedElementVisible,
     compareVersions,
     compareProjectGroups,
     translateRepeatFlag,
@@ -110,4 +113,175 @@ assert.equal(fakeMenuEl.style.zIndex, String(LAYER_Z.details + 1));
 assert.equal(fakeBg.style.zIndex, String(LAYER_Z.details));
 layerHandle.dispose();
 
+// 手机端底部导航栏安全边距：可见导航栏按实际顶边计算，隐藏 / 无节点时回退 CSS 变量或 0
+const makeClassList = (names: string[]) => ({ contains: (name: string) => names.includes(name) });
+const fakeNavbarWindow: any = {
+    innerHeight: 852,
+    getComputedStyle: (el: any) => el.__style || { getPropertyValue: () => "" }
+};
+const makeDocument = (navbars: any[], bodyClasses: string[], bodyStyle: Record<string, string> = {}) => ({
+    body: { classList: makeClassList(bodyClasses), __style: { getPropertyValue: (name: string) => bodyStyle[name] ?? "" } },
+    querySelectorAll: () => navbars,
+    defaultView: fakeNavbarWindow
+});
+assert.equal(getMobileBottomInset(makeDocument([], []) as any), 0);
+const visibleNavbar: any = { getBoundingClientRect: () => ({ top: 772, height: 80, width: 316 }) };
+visibleNavbar.__style = { display: "flex", visibility: "visible", opacity: "1" };
+fakeNavbarWindow.getComputedStyle = (el: any) => el.__style || { getPropertyValue: () => "" };
+assert.equal(getMobileBottomInset(makeDocument([visibleNavbar], ["is-mobile", "is-phone", "is-floating-nav"]) as any), 80);
+const hiddenNavbar = { __style: { display: "flex", visibility: "visible", opacity: "0" }, getBoundingClientRect: () => ({ top: 772, height: 80, width: 316 }) };
+assert.equal(getMobileBottomInset(makeDocument([hiddenNavbar], ["is-mobile", "is-phone"]) as any), 0);
+assert.equal(getMobileBottomInset(makeDocument([], ["is-mobile", "is-phone", "is-floating-nav"], {
+    "--navbar-height": "44px",
+    "--navbar-bottom-offset": "34px"
+}) as any), 78);
+assert.equal(getMobileBottomInset(makeDocument([], ["is-mobile", "is-phone"], { "--navbar-height": "80px" }) as any), 80);
+assert.equal(getMobileBottomInset(makeDocument([], ["is-mobile", "is-phone", "is-tablet"], { "--navbar-height": "80px" }) as any), 0);
+assert.equal(getMobileBottomInset(makeDocument([], ["is-mobile", "is-phone", "is-hidden-nav"], { "--navbar-height": "80px" }) as any), 0);
+
+
+// 可视视口：visualViewport 缩小视为软键盘，导航栏与键盘取较小者作为可用底边
+const vpWindow: any = {
+    innerWidth: 390,
+    innerHeight: 844,
+    getComputedStyle: () => ({ getPropertyValue: () => "" })
+};
+const vpDoc: any = {
+    body: { classList: { contains: () => false } },
+    querySelectorAll: () => [],
+    defaultView: vpWindow
+};
+let vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.width, 390);
+assert.equal(vp.height, 844);
+assert.equal(vp.top, 0);
+assert.equal(vp.bottom, 844);
+assert.equal(vp.bottomInset, 0);
+assert.equal(vp.keyboardInset, 0);
+assert.equal(vp.keyboardOpen, false);
+
+vpWindow.visualViewport = { width: 390, height: 500, offsetTop: 0, offsetLeft: 0, scale: 1 };
+vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.height, 500);
+assert.equal(vp.bottom, 500);
+assert.equal(vp.keyboardInset, 344);
+assert.equal(vp.keyboardOpen, true);
+
+// 键盘避让导致页面平移（offsetTop / offsetLeft）：可见区域跟随 visualViewport
+vpWindow.visualViewport = { width: 370, height: 500, offsetTop: 120, offsetLeft: 20, scale: 1 };
+vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.top, 120);
+assert.equal(vp.bottom, 620);
+assert.equal(vp.left, 20);
+assert.equal(vp.width, 370);
+
+// iOS 键盘收起后残留 offsetTop：高度恢复时强制归零
+vpWindow.visualViewport = { width: 390, height: 844, offsetTop: 120, offsetLeft: 0, scale: 1 };
+vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.top, 0);
+assert.equal(vp.height, 844);
+assert.equal(vp.keyboardOpen, false);
+
+// 双指缩放（scale > 1.05）不当作软键盘
+vpWindow.visualViewport = { width: 195, height: 422, offsetTop: 0, offsetLeft: 0, scale: 2 };
+vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.height, 844);
+assert.equal(vp.keyboardOpen, false);
+
+// 导航栏可见且没有键盘：底边让出导航栏；键盘弹出后不与导航栏重复扣减
+vpWindow.visualViewport = undefined;
+const vpVisibleNavbar: any = { getBoundingClientRect: () => ({ top: 764, height: 80, width: 390 }) };
+vpVisibleNavbar.__style = { display: "flex", visibility: "visible", opacity: "1" };
+vpWindow.getComputedStyle = (el: any) => el.__style || { getPropertyValue: () => "" };
+vpDoc.querySelectorAll = () => [vpVisibleNavbar];
+vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.bottom, 764);
+assert.equal(vp.height, 764);
+assert.equal(vp.bottomInset, 80);
+assert.equal(vp.keyboardOpen, false);
+vpWindow.visualViewport = { width: 390, height: 500, offsetTop: 0, offsetLeft: 0, scale: 1 };
+vp = getVisibleViewport(vpDoc, vpWindow);
+assert.equal(vp.bottom, 500);
+assert.equal(vp.height, 500);
+assert.equal(vp.bottomInset, 344);
+assert.equal(vp.keyboardInset, 344);
+
+// Obsidian 手机端只写 --keyboard-height（layout / visual viewport 都不变），浮层也要让出键盘
+const cssKbWindow: any = {
+    innerWidth: 390,
+    innerHeight: 844,
+    getComputedStyle: (el: any) => el.__style || { getPropertyValue: () => "" }
+};
+const cssKbDoc: any = {
+    documentElement: { __style: { getPropertyValue: (name: string) => name === "--keyboard-height" ? "320px" : "" } },
+    body: { classList: makeClassList(["is-mobile", "is-phone"]) },
+    querySelectorAll: () => [],
+    defaultView: cssKbWindow
+};
+vp = getVisibleViewport(cssKbDoc, cssKbWindow);
+assert.equal(vp.height, 524);
+assert.equal(vp.bottom, 524);
+assert.equal(vp.bottomInset, 320);
+assert.equal(vp.keyboardInset, 320);
+assert.equal(vp.keyboardOpen, true);
+
+// 计算样式拿不到时退回读 documentElement 内联样式
+const inlineKbStyle = { getPropertyValue: (name: string) => name === "--keyboard-height" ? "300px" : "" };
+cssKbWindow.getComputedStyle = () => ({ getPropertyValue: () => "" });
+cssKbDoc.documentElement = { style: inlineKbStyle };
+vp = getVisibleViewport(cssKbDoc, cssKbWindow);
+assert.equal(vp.height, 544);
+assert.equal(vp.keyboardInset, 300);
+
+// visualViewport 与 --keyboard-height 同时生效时不重复扣减；键盘弹出时也不再扣底部导航栏
+cssKbWindow.getComputedStyle = (el: any) => el.__style || { getPropertyValue: () => "" };
+cssKbWindow.visualViewport = { width: 390, height: 524, offsetTop: 0, offsetLeft: 0, scale: 1 };
+cssKbDoc.documentElement = { __style: { getPropertyValue: (name: string) => name === "--keyboard-height" ? "320px" : "" } };
+const kbNavbar: any = { getBoundingClientRect: () => ({ top: 764, height: 80, width: 390 }) };
+kbNavbar.__style = { display: "flex", visibility: "visible", opacity: "1" };
+cssKbDoc.querySelectorAll = () => [kbNavbar];
+vp = getVisibleViewport(cssKbDoc, cssKbWindow);
+assert.equal(vp.height, 524);
+assert.equal(vp.bottom, 524);
+assert.equal(vp.bottomInset, 320);
+assert.equal(vp.keyboardInset, 320);
+
+// 聚焦输入框被键盘压住时只滚动浮层内部的可滚动祖先
+const scrollContainer: any = {
+    scrollTop: 0,
+    scrollHeight: 420,
+    clientHeight: 200,
+    parentElement: null,
+    getBoundingClientRect: () => ({ top: 0, bottom: 200, left: 0, right: 300, width: 300, height: 200 })
+};
+const fakeBody: any = { parentElement: null, getBoundingClientRect: () => ({ top: 0, bottom: 844, left: 0, right: 390, width: 390, height: 844 }) };
+scrollContainer.parentElement = fakeBody;
+const activeInput: any = {
+    tagName: "INPUT",
+    isContentEditable: false,
+    parentElement: scrollContainer,
+    getBoundingClientRect: () => ({ top: 180, bottom: 214, left: 0, right: 200, width: 200, height: 34 })
+};
+const scrollDoc: any = {
+    body: fakeBody,
+    activeElement: activeInput,
+    defaultView: { getComputedStyle: () => ({ overflowY: "auto" }) }
+};
+ensureFocusedElementVisible(scrollDoc, {
+    layoutWidth: 390,
+    layoutHeight: 844,
+    left: 0,
+    top: 0,
+    right: 390,
+    bottom: 200,
+    width: 390,
+    height: 200,
+    bottomInset: 644,
+    keyboardInset: 644,
+    keyboardOpen: true,
+    hasVisualViewport: true
+}, activeInput);
+assert.equal(scrollContainer.scrollTop, 26);
+
 console.log("utils tests passed");
+

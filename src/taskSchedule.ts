@@ -1,4 +1,7 @@
 import { startOfDay } from "./dateUtils";
+import { isPointTimeGridTask } from "./timeGrid";
+import { normalizeTaskReminders } from "./taskReminders";
+import type { TaskReminder } from "./taskReminders";
 
 export const TASK_SCHEDULE_STEP_MINUTES = 15;
 
@@ -21,6 +24,20 @@ export function getScheduleTimeOptions(startHour: number, includeEndOfDay: boole
     return options;
 }
 
+/** 在时刻列表里找离目标分钟最近的一项；列表为空返回 null。 */
+export function findNearestScheduleTimeOption(options: readonly number[], targetMinutes: number): number | null {
+    let best: number | null = null;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const value of options) {
+        const diff = Math.abs(value - targetMinutes);
+        if (diff < bestDiff) {
+            best = value;
+            bestDiff = diff;
+        }
+    }
+    return best;
+}
+
 /** 单一日期（截止日）或时间段（开始～结束，可跨天）。 */
 export type TaskScheduleMode = "date" | "range";
 
@@ -38,6 +55,8 @@ export interface TaskScheduleState {
     startMinutes: number;
     endMinutes: number;
     repeatFlag: string | null;
+    /** 日期选择器里正在编辑的提醒（确认后才写回任务；undefined 表示沿用任务原值）。 */
+    reminders: TaskReminder[];
 }
 
 export interface TaskScheduleValue {
@@ -46,6 +65,8 @@ export interface TaskScheduleValue {
     dueDate: Date | null;
     isAllDay: boolean;
     repeatFlag: string | null;
+    /** 显式给出的提醒列表；undefined 表示没动过，由下游按自动提醒设置补齐。 */
+    reminders?: TaskReminder[];
 }
 
 export interface TaskScheduleSource {
@@ -78,6 +99,44 @@ export function shiftTaskScheduleDates(source: TaskScheduleSource, days: number)
         startDate: isSingleDate ? null : shiftedStart,
         dueDate: shiftedDue || shiftedStart,
         isAllDay: source.isAllDay === true,
+        repeatFlag: source.repeatFlag || null
+    };
+}
+
+/**
+ * 右键菜单的快捷日期（今天 / 明天 / 后天 / 下周）：
+ * - 开启保留时间点时，单点时间任务只改日期，保留原来的时刻（仍是单点，不是时间段）；
+ * - 时间段任务与全天任务保持原行为：改成目标日全天。
+ */
+export function createQuickDateScheduleValue(
+    source: TaskScheduleSource,
+    targetDate: Date,
+    keepTimePoint: boolean = true
+): TaskScheduleValue {
+    const targetDay = startOfDay(targetDate);
+    const rawStart = source.startDate ? new Date(source.startDate) : null;
+    const rawDue = source.dueDate ? new Date(source.dueDate) : null;
+    const start = rawStart && !isNaN(rawStart.getTime()) ? rawStart : null;
+    const due = rawDue && !isNaN(rawDue.getTime()) ? rawDue : null;
+    const isPoint = isPointTimeGridTask({
+        startDate: start ? start.toISOString() : null,
+        dueDate: due ? due.toISOString() : null,
+        isAllDay: source.isAllDay
+    });
+    if (keepTimePoint && isPoint && due) {
+        const next = new Date(targetDay);
+        next.setHours(due.getHours(), due.getMinutes(), 0, 0);
+        return {
+            startDate: null,
+            dueDate: next,
+            isAllDay: false,
+            repeatFlag: source.repeatFlag || null
+        };
+    }
+    return {
+        startDate: null,
+        dueDate: targetDay,
+        isAllDay: true,
         repeatFlag: source.repeatFlag || null
     };
 }
@@ -123,6 +182,7 @@ export interface TaskScheduleStateOptions {
     dueDate?: string | Date | null;
     isAllDay?: boolean;
     repeatFlag?: string | null;
+    reminders?: TaskReminder[] | null;
     isScheduled?: boolean;
     defaultDate?: Date;
     now?: Date;
@@ -203,7 +263,8 @@ export function createTaskScheduleState(options: TaskScheduleStateOptions = {}):
         isAllDay,
         startMinutes,
         endMinutes: Math.min(1440, endMinutes),
-        repeatFlag: options.repeatFlag || null
+        repeatFlag: options.repeatFlag || null,
+        reminders: normalizeTaskReminders(options.reminders)
     };
 }
 
@@ -284,6 +345,7 @@ export function setTaskScheduleAllDay(state: TaskScheduleState, isAllDay: boolea
 export function clearTaskSchedule(state: TaskScheduleState): void {
     state.isScheduled = false;
     state.repeatFlag = null;
+    state.reminders = [];
 }
 
 export function taskScheduleStateToValue(state: TaskScheduleState): TaskScheduleValue {

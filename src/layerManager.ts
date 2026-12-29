@@ -16,6 +16,8 @@
  * 本文件不依赖 obsidian，便于在 Node 下直接单测。
  */
 
+import { acquireViewportSync, ensureFocusedElementVisible, ViewportChangeInfo } from "./viewport";
+
 /** DidaFocus 层 z-index 槽位（唯一来源）。 */
 export const LAYER_Z = {
     details: 900,
@@ -159,9 +161,9 @@ interface AttachedListeners {
     onPointerDown: (event: PointerEvent) => void;
     onKeyDown: (event: KeyboardEvent) => void;
     onScroll: (event: Event) => void;
-    onResize: (event: Event) => void;
     onBlur: (event: Event) => void;
     onVisibilityChange: () => void;
+    releaseViewport: (() => void) | null;
 }
 
 function defaultEnv(): LayerEnv {
@@ -406,18 +408,18 @@ export class LayerManager {
             onPointerDown: (event: PointerEvent) => this.handlePointerDown(event),
             onKeyDown: (event: KeyboardEvent) => this.handleKeyDown(event),
             onScroll: (event: Event) => this.handleScroll(event),
-            onResize: (event: Event) => this.handleResize(event),
             onBlur: () => this.handleWindowBlur(),
-            onVisibilityChange: () => this.handleVisibilityChange()
+            onVisibilityChange: () => this.handleVisibilityChange(),
+            releaseViewport: null
         };
         doc.addEventListener("pointerdown", attached.onPointerDown, true);
         doc.addEventListener("keydown", attached.onKeyDown, true);
         doc.addEventListener("visibilitychange", attached.onVisibilityChange);
         if (win) {
             win.addEventListener("scroll", attached.onScroll, true);
-            win.addEventListener("resize", attached.onResize);
             win.addEventListener("blur", attached.onBlur);
         }
+        attached.releaseViewport = acquireViewportSync(doc, win, (info) => this.handleViewportChange(info));
         this.listeners = attached;
     }
 
@@ -429,9 +431,10 @@ export class LayerManager {
         attached.doc.removeEventListener("visibilitychange", attached.onVisibilityChange);
         if (attached.win) {
             attached.win.removeEventListener("scroll", attached.onScroll, true);
-            attached.win.removeEventListener("resize", attached.onResize);
             attached.win.removeEventListener("blur", attached.onBlur);
         }
+        attached.releaseViewport?.();
+        attached.releaseViewport = null;
         this.listeners = null;
     }
 
@@ -502,9 +505,15 @@ export class LayerManager {
         }
     }
 
-    private handleResize(event: Event): void {
+    /**
+     * 窗口缩放 / 软键盘弹出收起（visualViewport 变化）统一走层策略：
+     * 输入型浮层用回调重定位，未声明 resize 策略（ignore）的层不受影响；
+     * visualViewport 只是滚动（iOS 为露出输入框平移页面）时不按 resize 关闭层。
+     */
+    private handleViewportChange(info: ViewportChangeInfo): void {
         if (this.layers.length === 0) return;
         const topDown = this.orderedLayers().reverse();
+        const event = info as unknown as Event;
         for (const layer of topDown) {
             if (!layer.active) continue;
             const policy = layer.config.resize ?? "ignore";
@@ -513,8 +522,22 @@ export class LayerManager {
                 policy(event, layer.handle);
                 continue;
             }
+            if (info.reason === "visual-scroll") continue;
             this.dismiss(layer, "resize");
         }
+        this.keepFocusedLayerFieldVisible(info);
+    }
+
+    private keepFocusedLayerFieldVisible(info: ViewportChangeInfo): void {
+        const { document: doc } = this.env();
+        if (!doc) return;
+        const active = (doc as unknown as { activeElement?: Element | null }).activeElement;
+        if (!active) return;
+        const inLayer = this.layers.some(
+            (layer) => layer.active && this.layerContainsTarget(layer, active, false)
+        );
+        if (!inLayer) return;
+        ensureFocusedElementVisible(doc, info.viewport, active as HTMLElement);
     }
 
     private handleWindowBlur(): void {
@@ -557,3 +580,19 @@ export class LayerManager {
 
 /** 插件内共用的单例。 */
 export const layerManager = new LayerManager();
+/** 每个文档一个管理器：手机端侧边栏是独立 WebView（body.is-sidebar-web-view），
+ *  浮层、外部点按与 z-index 提权都必须在锚点所在文档里生效，不能都写到主窗口。 */
+const documentLayerManagers = new WeakMap<Document, LayerManager>();
+
+/** 取某个文档对应的浮层管理器；主文档仍复用单例。 */
+export function layerManagerFor(doc?: Document | null): LayerManager {
+    const target = doc || (typeof document !== "undefined" ? document : null);
+    if (!target) return layerManager;
+    if (typeof document !== "undefined" && target === document) return layerManager;
+    let manager = documentLayerManagers.get(target);
+    if (!manager) {
+        manager = new LayerManager(() => ({ document: target, window: target.defaultView }));
+        documentLayerManagers.set(target, manager);
+    }
+    return manager;
+}

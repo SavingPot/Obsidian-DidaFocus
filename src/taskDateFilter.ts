@@ -1,6 +1,6 @@
 import { addDays, startOfDay } from "./dateUtils";
 import type { MessageKey } from "./i18n";
-import type { DidaTask } from "./types";
+import type { DidaTask, TaskScheduleInput } from "./types";
 
 /** 任务列表 / 四象限共用的「按日期筛选」取值。 */
 export type TaskDateFilterValue = TaskDateFilterTabValue | "overdue";
@@ -86,6 +86,17 @@ export function getTaskDateFilterDefaultDate(
     if (!filter) return null;
     const today = startOfDay(options.now || new Date());
     return filter === "tomorrow" ? addDays(today, 1) : today;
+}
+
+/** 按日期筛选创建任务时的默认排期：与默认日期一致，单日全天。 */
+export function getTaskDateFilterDefaultSchedule(
+    filter: TaskDateFilterValue | string | null | undefined,
+    options: Pick<TaskDateFilterOptions, "now"> = {}
+): TaskScheduleInput | null {
+    const date = getTaskDateFilterDefaultDate(filter, options);
+    if (!date) return null;
+    const iso = date.toISOString();
+    return { startDate: iso, dueDate: iso, isAllDay: true, repeatFlag: null };
 }
 
 /** 快捷筛选标签（文案由调用方翻译，顺序固定）。 */

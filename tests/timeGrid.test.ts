@@ -1,4 +1,4 @@
-import { clampMinutes, computeTimeGridResizeDates, dateAtMinutes, doTimeGridTasksOverlap, getTimeGridColumnCapacity, getTimeGridDay, getTimeGridNowIndicator, getTimeGridRange, getTimeGridTaskClockLabels, getTimeGridTaskRange, getTimeGridTaskRangeLabel, getTimeGridTaskSegment, getTimeGridTaskTimeLabel, getTimeGridTaskVisualInterval, gridStartMinutes, isAllDayTimeGridTask, isPointTimeGridTask, layoutTimeGridColumns, POINT_TIME_BLOCK_VISUAL_HALF_MINUTES, roundDateUpToStep, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from "../src/timeGrid";
+import { clampMinutes, computeTimeGridResizeDates, dateAtMinutes, doTimeGridTasksOverlap, getTimeGridColumnCapacity, getTimeGridDay, getTimeGridNowIndicator, getTimeGridRange, getTimeGridTaskClockLabels, getTimeGridTaskRange, getTimeGridTaskRangeLabel, getTimeGridTaskSegment, getTimeGridTaskTimeLabel, getTimeGridTaskVisualInterval, gridStartMinutes, isAllDayTimeGridTask, isPointTimeGridTask, layoutTimeGridColumns, POINT_TIME_BLOCK_VISUAL_MINUTES, roundDateUpToStep, snapDuration, snapMinutes, taskBelongsToTimeGridDate, TIME_GRID_STEP_MINUTES } from "../src/timeGrid";
 
 function assertEqual(actual: unknown, expected: unknown, message: string) {
     if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
@@ -353,17 +353,22 @@ assertEqual(doTimeGridTasksOverlap(pointAt2230, {
     startDate: new Date(2026, 5, 24, 21, 0).toISOString(),
     dueDate: new Date(2026, 5, 24, 22, 30).toISOString(),
     isAllDay: false
-}), true, "point time collides with range ending at the same time");
+}), false, "point time does not collide with range ending at its due time after top alignment");
 assertEqual(doTimeGridTasksOverlap(pointAt2230, {
     startDate: new Date(2026, 5, 24, 22, 0).toISOString(),
     dueDate: new Date(2026, 5, 24, 22, 20).toISOString(),
     isAllDay: false
-}), true, "point time collides with range overlapping its minimum block");
+}), false, "point time no longer collides with range above its due time");
 assertEqual(doTimeGridTasksOverlap(pointAt2230, {
     startDate: new Date(2026, 5, 24, 23, 0).toISOString(),
     dueDate: new Date(2026, 5, 24, 23, 30).toISOString(),
     isAllDay: false
-}), false, "point time does not collide with later range");
+}), true, "point time collides with later range starting inside its downward footprint");
+assertEqual(doTimeGridTasksOverlap(pointAt2230, {
+    startDate: new Date(2026, 5, 24, 23, 15).toISOString(),
+    dueDate: new Date(2026, 5, 24, 23, 45).toISOString(),
+    isAllDay: false
+}), false, "point time does not collide with range starting where its footprint ends");
 assertEqual(doTimeGridTasksOverlap(pointAt2230, {
     ...pointAt2230
 }), true, "two point times at the same instant collide");
@@ -393,23 +398,23 @@ assertEqual(doTimeGridTasksOverlap(crossDayStarting2230, {
     isAllDay: false
 }), false, "back-to-back ranges do not collide");
 
-assertEqual(POINT_TIME_BLOCK_VISUAL_HALF_MINUTES, 22.5, "point visual half span");
+assertEqual(POINT_TIME_BLOCK_VISUAL_MINUTES, 45, "point visual downward span");
 const pointAt1400 = {
     startDate: new Date(2026, 5, 24, 14, 0).toISOString(),
     dueDate: new Date(2026, 5, 24, 14, 0).toISOString(),
     isAllDay: false
 };
 const pointVisual = getTimeGridTaskVisualInterval(pointAt1400, new Date(2026, 5, 24), 0, 45);
-assertEqual(pointVisual?.start, 840 - 22.5, "point visual interval is centered above due time");
-assertEqual(pointVisual?.end, 840 + 22.5, "point visual interval is centered below due time");
+assertEqual(pointVisual?.start, 840, "point visual interval starts at its due time");
+assertEqual(pointVisual?.end, 885, "point visual interval extends downward by measured height");
 const pointAtStart = getTimeGridTaskVisualInterval(
     { startDate: new Date(2026, 5, 24, 6, 0).toISOString(), dueDate: new Date(2026, 5, 24, 6, 0).toISOString(), isAllDay: false },
     new Date(2026, 5, 24),
     6,
     45
 );
-assertEqual(pointAtStart?.start, -22.5, "point at grid start extends above grid");
-assertEqual(pointAtStart?.end, 22.5, "point at grid start extends below grid");
+assertEqual(pointAtStart?.start, 0, "point at grid start begins at grid top");
+assertEqual(pointAtStart?.end, 45, "point at grid start extends downward from grid top");
 const shortRangeVisual = getTimeGridTaskVisualInterval({
     startDate: new Date(2026, 5, 24, 9, 0).toISOString(),
     dueDate: new Date(2026, 5, 24, 9, 15).toISOString(),

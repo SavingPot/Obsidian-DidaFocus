@@ -24,9 +24,12 @@
     /* 语义色 */
     --dida-color-danger: #e5534b;
     --dida-color-danger-strong: #e5484d;
+    --dida-color-danger-hover: #ef2b33;
     --dida-color-warning: #d4a72c;
+    --dida-color-warning-hover: #ef8f00;
     --dida-color-info: #3b82f6;
     --dida-color-accent-blue: #4c8dd8;
+    --dida-color-accent-blue-hover: #2f7be8;
     --dida-color-link: #0066cc;
     --dida-color-link-hover: #0052a3;
 

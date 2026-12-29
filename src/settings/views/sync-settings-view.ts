@@ -37,6 +37,16 @@ export class SyncSettingsView extends AbstractSettingsView {
                 }));
 
         new Setting(basicSection)
+            .setName(this.t("settings.sync.dragNewline.name"))
+            .setDesc(this.t("settings.sync.dragNewline.desc"))
+            .addToggle((toggle) => toggle
+                .setValue(this.plugin.settings.dragTaskToNoteAddNewline !== false)
+                .onChange(async (value) => {
+                    this.plugin.settings.dragTaskToNoteAddNewline = value;
+                    await this.plugin.saveSettings();
+                }));
+
+        new Setting(basicSection)
             .setName(this.t("settings.sync.manual.name"))
             .setDesc(this.t("settings.sync.manual.desc"))
             .addButton((button) => button
@@ -101,6 +111,31 @@ export class SyncSettingsView extends AbstractSettingsView {
                 .setValue(this.plugin.settings.enableIndentedSubtasks)
                 .onChange(async (value) => {
                     this.plugin.settings.enableIndentedSubtasks = value;
+                    await this.plugin.saveSettings();
+                }));
+
+        new Setting(nativeSection)
+            .setName(this.t("settings.sync.markdownTaskStyle.name"))
+            .setDesc(this.t("settings.sync.markdownTaskStyle.desc"))
+            .addToggle((toggle) => toggle
+                .setValue(this.plugin.settings.enableMarkdownTaskDidaStyle !== false)
+                .onChange(async (value) => {
+                    this.plugin.settings.enableMarkdownTaskDidaStyle = value;
+                    await this.plugin.saveSettings();
+                    this.plugin.refreshMarkdownTaskDisplay();
+                }));
+
+        const linkedTaskDeletion = this.plugin.settings.markdownLinkedTaskDeletion;
+        new Setting(nativeSection)
+            .setName(this.t("settings.sync.markdownTaskDeletion.name"))
+            .setDesc(this.t("settings.sync.markdownTaskDeletion.desc"))
+            .addDropdown((dropdown) => dropdown
+                .addOption("delete", this.t("settings.sync.markdownTaskDeletion.delete"))
+                .addOption("keep", this.t("settings.sync.markdownTaskDeletion.keep"))
+                .addOption("ask", this.t("settings.sync.markdownTaskDeletion.ask"))
+                .setValue(linkedTaskDeletion === "delete" || linkedTaskDeletion === "keep" ? linkedTaskDeletion : "ask")
+                .onChange(async (value) => {
+                    this.plugin.settings.markdownLinkedTaskDeletion = value === "delete" || value === "keep" ? value : "ask";
                     await this.plugin.saveSettings();
                 }));
 

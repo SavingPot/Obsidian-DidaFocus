@@ -3,6 +3,7 @@ import DidaFocusPlugin from "../main";
 import { MessageKey, MessageParams } from "../i18n";
 import { TaskScheduleInput } from "../types";
 import { ScopedPopup, TaskSchedulePicker } from "./TaskSchedulePicker";
+import { resolveTaskRemindersForSchedule } from "../taskReminders";
 
 export interface TaskCreateProject {
     id: string;
@@ -63,7 +64,8 @@ export class AddTaskModal {
                 ...(defaultDate === null
                     ? { isScheduled: false, allowUnscheduled: true }
                     : { defaultDate: defaultDate || new Date() }),
-                isAllDay: true
+                isAllDay: true,
+                showReminders: true
             });
             picker.render(container);
             this.popup.addDisposer(() => picker.dispose());
@@ -86,7 +88,8 @@ export class AddTaskModal {
                         startDate: value.startDate ? value.startDate.toISOString() : null,
                         dueDate: value.dueDate ? value.dueDate.toISOString() : null,
                         isAllDay: value.isAllDay,
-                        repeatFlag: value.repeatFlag
+                        repeatFlag: value.repeatFlag,
+                        reminders: resolveTaskRemindersForSchedule(value, [], this.options.plugin.settings)
                     });
                     this.close();
                 }

@@ -16,6 +16,7 @@ export class TaskSuggestionPopup {
     searchTerm: string;
     element: HTMLElement | null;
     layer: LayerHandle | null = null;
+    positionOnResize: (() => void) | null = null;
 
     constructor(app: App, plugin: DidaFocusPlugin, editor: Editor, cursor: EditorPosition, onSelect: (task: DidaTask) => void) {
         this.app = app;
@@ -46,6 +47,7 @@ export class TaskSuggestionPopup {
             elements: () => [this.element],
             outsidePointer: "dismiss",
             escape: "dismiss",
+            resize: () => this.positionOnResize?.(),
             onDismiss: () => this.close()
         });
     }

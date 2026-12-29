@@ -4,6 +4,7 @@ const {
     TASK_DATE_FILTER_TAB_VALUES,
     getTaskDateFilterDate,
     getTaskDateFilterDefaultDate,
+    getTaskDateFilterDefaultSchedule,
     getTaskDateFilterTabOptions,
     taskMatchesDateFilter
 } = require("../src/taskDateFilter");
@@ -92,6 +93,16 @@ const afternoonNow = new Date(2026, 4, 20, 15, 30, 0);
 const tomorrowDefault = getTaskDateFilterDefaultDate("tomorrow", { now: afternoonNow });
 assert.equal(tomorrowDefault.getTime(), dateAt(1).getTime());
 assert.equal(tomorrowDefault.getHours(), 0);
+
+// 默认排期与默认日期一致：单日全天，不限筛选返回 null
+const todaySchedule = getTaskDateFilterDefaultSchedule("today", { now });
+assert.equal(todaySchedule.startDate, dateAt(0).toISOString());
+assert.equal(todaySchedule.dueDate, dateAt(0).toISOString());
+assert.equal(todaySchedule.isAllDay, true);
+assert.equal(todaySchedule.repeatFlag, null);
+assert.equal(getTaskDateFilterDefaultSchedule("tomorrow", { now }).dueDate, dateAt(1).toISOString());
+assert.equal(getTaskDateFilterDefaultSchedule("", { now }), null);
+assert.equal(getTaskDateFilterDefaultSchedule(null, { now }), null);
 
 // 标签顺序与任务列表一致，且文案走 t()
 assert.deepEqual(TASK_DATE_FILTER_TAB_VALUES, ["", "today", "tomorrow", "next3days", "next7days"]);

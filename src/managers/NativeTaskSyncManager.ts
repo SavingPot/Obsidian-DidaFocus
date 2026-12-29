@@ -18,6 +18,8 @@ export interface NativeTask {
     isAllDay: boolean;
     priority: number;
     repeatFlag: string | null;
+    tags: string[];
+    hasTagsSection: boolean;
 }
 
 export class NativeTaskSyncManager {
@@ -116,7 +118,9 @@ export class NativeTaskSyncManager {
                             dueDate: parsed.dueDate,
                             isAllDay: parsed.isAllDay,
                             priority: parsed.priority,
-                            repeatFlag: parsed.repeatFlag
+                            repeatFlag: parsed.repeatFlag,
+                            tags: parsed.tags,
+                            hasTagsSection: parsed.hasTagsSection
                         };
                         tasks.push(nativeTask);
                         taskStack.push({ task: nativeTask, indentWidth, quotePrefix: parsed.quotePrefix });

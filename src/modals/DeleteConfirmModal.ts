@@ -1,5 +1,6 @@
 import { Platform } from "obsidian";
 import { LAYER_Z, LayerHandle, layerManager } from "../layerManager";
+import { getVisibleViewport } from "../viewport";
 
 export interface DeleteConfirmModalOptions {
     message: string;
@@ -75,7 +76,11 @@ export class DeleteConfirmModal {
                 escape: "dismiss",
                 escapePreventDefault: true,
                 scroll: "dismiss",
-                resize: "dismiss",
+                resize: () => {
+                    if (this.rootEl && this.options.anchorRect) {
+                        this.positionAnchored(dialog, this.options.anchorRect);
+                    }
+                },
                 onDismiss: () => this.close()
             });
         } else {
@@ -96,31 +101,31 @@ export class DeleteConfirmModal {
     /** 贴着触发按钮定位：优先下方，下方放不下翻到上方，并限制在视口范围内。 */
     private positionAnchored(dialog: HTMLElement, anchorRect: DOMRect): void {
         const win = this.host.ownerDocument.defaultView || window;
+        const vp = getVisibleViewport(this.host.ownerDocument, win);
+        dialog.style.maxHeight = `${Math.max(120, vp.height - 24)}px`;
         const dialogRect = dialog.getBoundingClientRect();
         if (dialogRect.width <= 0 || dialogRect.height <= 0) return;
         const margin = 12;
         const gap = 8;
-        const viewportWidth = win.innerWidth;
-        const viewportHeight = win.innerHeight;
         const anchorCenterX = anchorRect.left + anchorRect.width / 2;
         const desiredLeft = anchorCenterX - dialogRect.width / 2;
-        const maxLeft = Math.max(margin, viewportWidth - dialogRect.width - margin);
-        const left = Math.min(Math.max(margin, desiredLeft), maxLeft);
+        const maxLeft = Math.max(vp.left + margin, vp.right - dialogRect.width - margin);
+        const left = Math.min(Math.max(vp.left + margin, desiredLeft), maxLeft);
 
-        const spaceBelow = viewportHeight - margin - (anchorRect.bottom + gap);
-        const spaceAbove = (anchorRect.top - gap) - margin;
+        const spaceBelow = vp.bottom - margin - (anchorRect.bottom + gap);
+        const spaceAbove = (anchorRect.top - gap) - (vp.top + margin);
         let top: number;
         if (spaceBelow >= dialogRect.height) {
             top = anchorRect.bottom + gap;
         } else if (spaceAbove >= dialogRect.height) {
             top = anchorRect.top - gap - dialogRect.height;
         } else if (spaceBelow >= spaceAbove) {
-            top = anchorRect.bottom + gap;
+            top = Math.min(anchorRect.bottom + gap, vp.bottom - margin - dialogRect.height);
         } else {
-            top = anchorRect.top - gap - dialogRect.height;
+            top = Math.max(vp.top + margin, anchorRect.top - gap - dialogRect.height);
         }
-        const maxTop = Math.max(margin, viewportHeight - dialogRect.height - margin);
-        top = Math.min(Math.max(margin, top), maxTop);
+        const maxTop = Math.max(vp.top + margin, vp.bottom - dialogRect.height - margin);
+        top = Math.min(Math.max(vp.top + margin, top), maxTop);
         dialog.style.left = `${Math.round(left)}px`;
         dialog.style.top = `${Math.round(top)}px`;
     }
