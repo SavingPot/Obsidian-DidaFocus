@@ -3763,14 +3763,32 @@ export default class DidaFocusPlugin extends Plugin {
         if (!task) return;
         const archive = options.archive !== false;
         const deleteRemote = options.deleteRemote !== false;
-        if (archive) this.archiveDeletedTask(task, "local");
-        this.settings.tasks.splice(index, 1);
+        // 删除父任务时连同整棵子树一起删除（与滴答父子任务语义一致）。
+        const descendants = this.collectTaskDescendants(task);
+        const targets = [task, ...descendants];
+        if (archive) {
+            for (const target of targets) this.archiveDeletedTask(target, "local");
+        }
+        this.settings.tasks = this.settings.tasks.filter(candidate => !targets.includes(candidate));
         this.refreshTaskView();
         await this.saveSettings();
-        await this.removeNativeTaskProjection(task);
+        for (const target of targets) {
+            await this.removeNativeTaskProjection(target);
+        }
 
-        if (deleteRemote && this.settings.accessToken && task.didaId) {
-            this.deleteTaskInDidaList(task).catch(console.error);
+        if (deleteRemote && this.settings.accessToken) {
+            // 先删叶子、再删父任务，避免父任务级联删除导致子任务请求 404；
+            // 远端删除继续走后台，不阻塞本地界面。
+            void (async () => {
+                for (const target of [...descendants].reverse().concat(task)) {
+                    if (!target.didaId) continue;
+                    try {
+                        await this.deleteTaskInDidaList(target);
+                    } catch (error) {
+                        console.error(error);
+                    }
+                }
+            })();
         }
     }
 

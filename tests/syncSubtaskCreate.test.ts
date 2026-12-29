@@ -293,6 +293,31 @@ async function run() {
     assert.match(inboxProbeCalls[1].url, /\/project\/inbox1010590000\/task\/probe-remote$/);
     assert.match(inboxProbeCalls[2].url, /\/project\/inbox1010590000\/task\/remote-inbox-task$/);
 
+    // 删除父任务时子任务可能已被云端级联删除，DELETE 返回 404 应按成功处理并清掉待同步操作。
+    const missingDeletePlugin: any = {
+        settings: {
+            tasks: [],
+            remoteInboxProjectId: "inbox1010590000",
+            pendingSyncOperations: [{ localTaskId: "local-missing", didaId: "already-deleted", projectId: "inbox", type: "delete" }]
+        },
+        async saveSettings() { },
+        refreshTaskView() { },
+        apiClient: {
+            buildApiUrl,
+            async makeAuthenticatedRequest() {
+                return {
+                    ok: false,
+                    status: 404,
+                    async text() { return "not found"; },
+                    async json() { return {}; }
+                };
+            }
+        }
+    };
+    const missingDeleteManager = new SyncManager(withTestTranslator(missingDeletePlugin, "zh"));
+    await missingDeleteManager.deleteTaskInDidaList("already-deleted", "inbox", true);
+    assert.equal(missingDeletePlugin.settings.pendingSyncOperations.some((op: any) => op.didaId === "already-deleted"), false);
+
     const reverseCompletedSubtask: any = {
         id: "local-child-reverse",
         didaId: "child-reverse-remote",
