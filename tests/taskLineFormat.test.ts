@@ -1,5 +1,5 @@
 import { strict as assert } from "assert";
-import { formatTaskLine, formatTaskLineFromTask, parseTaskLine } from "../src/taskLineFormat";
+import { applyParsedLineToTask, areTaskTagsEqual, formatTaskLine, formatTaskLineFromTask, normalizeTaskTags, parseTaskLine } from "../src/taskLineFormat";
 
 const didaId = "6a24462bc500bf31a90ce7dd";
 
@@ -200,6 +200,73 @@ const didaId = "6a24462bc500bf31a90ce7dd";
     const updated = formatTaskLine(line, { dueDate: "2026-06-10T00:00:00+0800", isAllDay: true });
     assert.ok(updated.includes(`🔁 ${flag}`));
     assert.ok(updated.includes("📅 2026-06-10"));
+}
+
+{
+    const line = formatTaskLineFromTask({
+        id: "local-id",
+        title: "带标签任务",
+        status: 0,
+        didaId,
+        dueDate: "2026-06-09T00:00:00+0800",
+        startDate: "2026-06-09T00:00:00+0800",
+        isAllDay: true,
+        priority: 0,
+        tags: ["工作", "带 空格", "a#b", "100%"]
+    } as any);
+    assert.ok(line.includes("🏷️ #工作 #带%20空格 #a%23b #100%25"));
+    const parsed = parseTaskLine(line);
+    assert.equal(parsed?.title, "带标签任务");
+    assert.equal(parsed?.hasTagsSection, true);
+    assert.deepEqual(parsed?.tags, ["工作", "带 空格", "a#b", "100%"]);
+    // 更新日期时保留标签段
+    const withNewDate = formatTaskLine(line, { dueDate: "2026-06-10T00:00:00+0800", isAllDay: true });
+    assert.ok(withNewDate.includes("📅 2026-06-10"));
+    assert.ok(withNewDate.includes("🏷️ #工作 #带%20空格 #a%23b #100%25"));
+    assert.deepEqual(parseTaskLine(withNewDate)?.tags, ["工作", "带 空格", "a#b", "100%"]);
+    // 显式清空标签段
+    const cleared = formatTaskLine(line, { tags: [] });
+    assert.ok(!cleared.includes("🏷️"));
+    assert.equal(parseTaskLine(cleared)?.hasTagsSection, false);
+}
+
+{
+    const parsed = parseTaskLine(`- [ ] 清空标签 [🔗Dida](obsidian://dida-task?didaId=${didaId}) 🏷️`);
+    assert.equal(parsed?.title, "清空标签");
+    assert.equal(parsed?.hasTagsSection, true);
+    assert.deepEqual(parsed?.tags, []);
+    // 只有标记没有标签时，改写其他字段仍保留清空标记
+    const updated = formatTaskLine(`- [ ] 清空标签 [🔗Dida](obsidian://dida-task?didaId=${didaId}) 🏷️`, {
+        dueDate: "2026-06-10T00:00:00+0800",
+        isAllDay: true
+    });
+    assert.ok(updated.includes("🏷️"));
+    assert.equal(parseTaskLine(updated)?.hasTagsSection, true);
+    // 旧行没有标签段：不解析出标签，也不覆盖任务已有标签
+    const legacy = parseTaskLine(`- [ ] 旧任务 #标题里的话题 [🔗Dida](obsidian://dida-task?didaId=${didaId})`);
+    assert.equal(legacy?.hasTagsSection, false);
+    assert.deepEqual(legacy?.tags, []);
+    assert.equal(legacy?.title, "旧任务 #标题里的话题");
+    const task: any = { title: "旧任务", tags: ["保留"] };
+    applyParsedLineToTask(task, legacy!);
+    assert.deepEqual(task.tags, ["保留"]);
+    const clearedTask: any = { title: "旧任务", tags: ["移除"] };
+    applyParsedLineToTask(clearedTask, parsed!);
+    assert.deepEqual(clearedTask.tags, []);
+    assert.equal(clearedTask.title, "清空标签");
+}
+
+{
+    const flag = "RRULE:FREQ=DAILY;INTERVAL=1";
+    const line = `- [ ] 带重复与标签 [🔗Dida](obsidian://dida-task?didaId=${didaId}) 📅 2026-06-09 🔁 ${flag} 🏷️ #日常 #工作`;
+    const parsed = parseTaskLine(line);
+    assert.equal(parsed?.title, "带重复与标签");
+    assert.equal(parsed?.repeatFlag, flag);
+    assert.deepEqual(parsed?.tags, ["日常", "工作"]);
+    assert.ok(parsed?.dueDate?.includes("2026-06-09"));
+    assert.equal(normalizeTaskTags([" a ", "a", "", "b"]).join(","), "a,b");
+    assert.equal(areTaskTagsEqual(["a", "b"], ["b", "a"]), true);
+    assert.equal(areTaskTagsEqual(["a"], ["a", "b"]), false);
 }
 
 console.log("taskLineFormat tests passed");

@@ -1,6 +1,6 @@
 import { Notice } from "obsidian";
 import DidaFocusPlugin from "../main";
-import { formatTaskLine } from "../taskLineFormat";
+import { areTaskTagsEqual, formatTaskLine, normalizeTaskTags } from "../taskLineFormat";
 import { applyTaskScheduleToPayload, mergeOwnTaskScheduleResponse, mergeRemoteTaskSchedule, normalizeRemoteScheduleDates } from "../taskScheduleSync";
 import { serializeTaskRemindersForDida } from "../taskReminders";
 import { DIDA_TASK_STATUS_ABANDONED, DIDA_TASK_STATUS_COMPLETED, DIDA_TASK_STATUS_NORMAL, isTaskAbandoned } from "../taskStatus";
@@ -1094,9 +1094,16 @@ export class TaskSyncService {
             local.reminders = remote.reminders;
             changed = true;
         }
-        if (remote.tags !== undefined && JSON.stringify(remote.tags) !== JSON.stringify(local.tags)) {
-            local.tags = Array.isArray(remote.tags) ? remote.tags.slice() : [];
-            changed = true;
+        if (remote.tags !== undefined) {
+            const remoteTags = Array.isArray(remote.tags) ? normalizeTaskTags(remote.tags) : [];
+            if (!areTaskTagsEqual(remoteTags, local.tags)) {
+                const oldTags = Array.isArray(local.tags) ? local.tags.slice() : [];
+                local.tags = remoteTags;
+                changed = true;
+                if (local.didaId) {
+                    this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { oldTags, tags: remoteTags.slice() });
+                }
+            }
         }
         if (remote.repeatFlag !== undefined && remote.repeatFlag !== local.repeatFlag) {
             local.repeatFlag = remote.repeatFlag;
@@ -1438,6 +1445,11 @@ export class TaskSyncService {
                 const createdSortOrder = normalizeRemoteSortOrder(data.sortOrder);
                 if (createdSortOrder !== undefined) task.sortOrder = createdSortOrder;
                 await this.plugin.saveSettings();
+                if (task.parentId && typeof (this.plugin as any).projectNativeSubtaskToMarkdown === "function") {
+                    try {
+                        await Promise.resolve((this.plugin as any).projectNativeSubtaskToMarkdown(task));
+                    } catch (e) { }
+                }
                 if (clearOnSuccess) await this.clearOperation(task);
                 return data;
             }
@@ -1470,11 +1482,9 @@ export class TaskSyncService {
             if (task.items && Array.isArray(task.items)) payload.items = task.items;
             if (Array.isArray(task.tags)) payload.tags = task.tags.slice();
             if (task.reminders && Array.isArray(task.reminders)) payload.reminders = serializeTaskRemindersForDida(task.reminders);
-            if (typeof task.repeatFlag === "string") {
-                const rf = task.repeatFlag.trim();
-                payload.repeatFlag = rf === "" ? "" : rf;
-                if (isStatutoryRepeatFlag(rf)) payload.repeatFrom = "2";
-            }
+            const repeatFlag = typeof task.repeatFlag === "string" ? task.repeatFlag.trim() : "";
+            payload.repeatFlag = repeatFlag;
+            if (isStatutoryRepeatFlag(repeatFlag)) payload.repeatFrom = "2";
             if (task.status === 2) ensureTaskCompletedTime(task);
             try {
                 const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/task/" + task.didaId), {
@@ -1750,6 +1760,9 @@ export class TaskSyncService {
                     if (("dueDate" in payload || payload.refreshSchedule) && (leaf.view as any).updateNativeTaskDueDate) {
                         await Promise.resolve((leaf.view as any).updateNativeTaskDueDate(task, payload.oldDue ?? task.dueDate, payload.dueDate ?? task.dueDate));
                     }
+                }
+                if ("tags" in payload && typeof (this.plugin as any).updateNativeTaskTags === "function") {
+                    await Promise.resolve((this.plugin as any).updateNativeTaskTags(task));
                 }
                 await this.projectionQueue.remove(operation);
             } catch (error) {

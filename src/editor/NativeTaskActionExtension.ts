@@ -144,7 +144,8 @@ export function createNativeTaskActionExtension(
     onOpen: (lineNumber: number) => void,
     enabled: () => boolean,
     t: Translator,
-    onAddToDida?: (lineNumber: number) => void | Promise<void>
+    onAddToDida?: (lineNumber: number) => void | Promise<void>,
+    onLocateLinkedTask?: (lineNumber: number) => void
 ): Extension {
     let armed: ArmedAddState | null = null;
     let addInFlight = false;
@@ -221,7 +222,7 @@ export function createNativeTaskActionExtension(
         armed.reposition();
     };
 
-    return ViewPlugin.fromClass(class {
+    const actionPlugin = ViewPlugin.fromClass(class {
         decorations: DecorationSet;
 
         constructor(view: EditorView) {
@@ -236,4 +237,25 @@ export function createNativeTaskActionExtension(
     }, {
         decorations: value => value.decorations
     });
+
+    const linkClickHandler = EditorView.domEventHandlers({
+        click(event, view) {
+            if (!enabled() || !onLocateLinkedTask) return false;
+            const target = event.target as HTMLElement | null;
+            if (!target) return false;
+            if (target.closest("a")) return false;
+            if (!target.closest(".cm-link, .cm-url, .cm-hmd-internal-link, .cm-hmd-barelink")) return false;
+            const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (pos == null) return false;
+            const line = view.state.doc.lineAt(pos);
+            const parsed = parseTaskLine(line.text);
+            if (!parsed?.didaId) return false;
+            event.preventDefault();
+            event.stopPropagation();
+            onLocateLinkedTask(line.number - 1);
+            return true;
+        }
+    });
+
+    return [actionPlugin, linkClickHandler];
 }

@@ -10,6 +10,9 @@ import { setIconElement, setTextWithIcon, showToggleMenu } from "../utils";
 import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
 import { TaskMenuBase } from "./TaskMenuBase";
 import { ensureFocusedElementVisible, getVisibleViewport } from "../viewport";
+import { createTaskCheckbox, renderTaskTitleElement } from "../taskPresenter";
+import { getTaskChildTasks, getTaskRowDateState } from "../taskViewModel";
+import { openAddTaskModal } from "../modals/addTaskModalHost";
 
 /**
  * 任务详情浮层（外壳）。
@@ -353,6 +356,26 @@ export class TaskDetailsPanel {
         // 同步刷新重绘时看起来就是文字闪一下。
         autoGrowTitle();
 
+        // ---- 描述（对齐滴答详情：紧跟在标题后） ----
+        const contentRow = container.createDiv("dida-task-detail-content");
+        let contentValue = currentTask.content || "";
+        if (currentTask.kind === "CHECKLIST") {
+            this.contentField = "desc";
+            contentValue = currentTask.desc || "";
+        }
+        const contentTextarea = contentRow.createEl("textarea", { cls: "dida-task-detail-textarea" });
+        this.contentTextarea = contentTextarea;
+        contentTextarea.placeholder = plugin.t("timeline.contentPlaceholder");
+        contentTextarea.value = contentValue;
+        const autoGrowTextarea = () => {
+            contentTextarea.setCssStyles({ height: "auto" });
+            contentTextarea.setCssStyles({ height: `${Math.max(32, contentTextarea.scrollHeight)}px` });
+            this.relayout();
+        };
+        contentTextarea.addEventListener("input", autoGrowTextarea);
+        // 同标题：同步撑开，避免重建后先绘制塌缩状态导致文字闪。
+        autoGrowTextarea();
+
         // ---- 检查项 ----
         const checkSection = container.createDiv("dida-task-detail-check-items");
         const checkList = checkSection.createDiv("dida-check-items-list");
@@ -466,25 +489,100 @@ export class TaskDetailsPanel {
             if (lastInput) lastInput.focus();
         };
 
-        // ---- 描述 ----
-        const contentRow = container.createDiv("dida-task-detail-content");
-        let contentValue = currentTask.content || "";
-        if (currentTask.kind === "CHECKLIST") {
-            this.contentField = "desc";
-            contentValue = currentTask.desc || "";
-        }
-        const contentTextarea = contentRow.createEl("textarea", { cls: "dida-task-detail-textarea" });
-        this.contentTextarea = contentTextarea;
-        contentTextarea.placeholder = plugin.t("timeline.contentPlaceholder");
-        contentTextarea.value = contentValue;
-        const autoGrowTextarea = () => {
-            contentTextarea.setCssStyles({ height: "auto" });
-            contentTextarea.setCssStyles({ height: `${Math.max(64, contentTextarea.scrollHeight)}px` });
-            this.relayout();
+        // ---- 描述与子任务之间的分界线 ----
+        container.createDiv("dida-task-detail-divider");
+
+        // ---- 子任务 ----
+        const subtaskSection = container.createDiv("dida-task-detail-subtasks-section");
+        const subtaskList = subtaskSection.createDiv("dida-task-detail-subtask-list");
+        const addSubtaskBtn = subtaskSection.createEl("button", {
+            cls: "dida-task-detail-add-check dida-task-detail-add-subtask",
+            attr: { type: "button" }
+        });
+        setIconElement(addSubtaskBtn, "plus");
+        addSubtaskBtn.createSpan({ text: plugin.t("taskContextMenu.addSubtask") });
+
+        const getSubtaskDateInfo = (child: DidaTask): { label: string; state: string } => {
+            const value = child.dueDate || child.startDate;
+            if (!value) return { label: "", state: "none" };
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) return { label: "", state: "none" };
+            const state = getTaskRowDateState(child);
+            let label = formatRelativeDayLabel(value, {
+                language: plugin.getUiLanguage(),
+                translate: (key, params) => plugin.t(key, params),
+                style: plugin.settings.relativeDateStyle === "days" ? "days" : "weekday"
+            });
+            if (!label) return { label: "", state: "none" };
+            if (!child.isAllDay) {
+                const timeLabel = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+                label = `${label} ${timeLabel}`;
+            }
+            return { label, state };
         };
-        contentTextarea.addEventListener("input", autoGrowTextarea);
-        // 同标题：同步撑开，避免重建后先绘制塌缩状态导致文字闪。
-        autoGrowTextarea();
+
+        const renderSubtasks = () => {
+            subtaskList.empty();
+            const children = getTaskChildTasks(currentTask, plugin.settings.tasks || []);
+            subtaskSection.toggleClass("is-empty", children.length === 0);
+            children.forEach((child) => {
+                const row = subtaskList.createDiv("dida-task-detail-subtask-item");
+                const checkbox = createTaskCheckbox(child, {
+                    cls: "dida-task-detail-subtask-checkbox",
+                    ariaLabel: plugin.t(child.status === 2 ? "taskView.restoreIncomplete" : "taskView.completeTask"),
+                    onChange: async () => {
+                        const childIndex = resolveTaskIndex(plugin.settings.tasks, child, (child as any).originalIndex);
+                        if (childIndex === -1) {
+                            renderSubtasks();
+                            return;
+                        }
+                        await plugin.toggleTask(childIndex);
+                        renderSubtasks();
+                        this.relayout();
+                    }
+                });
+                checkbox.onclick = (event) => event.stopPropagation();
+                row.appendChild(checkbox);
+                renderTaskTitleElement(row, child, {
+                    completedClass: "dida-task-detail-subtask-title is-completed",
+                    titleClass: "dida-task-detail-subtask-title",
+                    fallbackTitle: plugin.t("common.untitledTask")
+                });
+                const dateInfo = getSubtaskDateInfo(child);
+                if (dateInfo.label) {
+                    const dateEl = row.createSpan({ cls: "dida-task-detail-subtask-date", text: dateInfo.label });
+                    if (dateInfo.state === "today") dateEl.addClass("today");
+                    else if (dateInfo.state === "overdue") dateEl.addClass("overdue");
+                }
+            });
+        };
+        renderSubtasks();
+
+        addSubtaskBtn.onclick = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void this.flushDetails();
+            const projectId = currentTask.projectId || "inbox";
+            const projectName = currentTask.projectName || plugin.getProjectDisplayName(INBOX_PROJECT_NAME);
+            openAddTaskModal({
+                app: this.options.app,
+                plugin,
+                containerEl: this.options.container.ownerDocument.body,
+                t: (key, params) => plugin.t(key, params),
+                refresh: () => {
+                    renderSubtasks();
+                    this.relayout();
+                },
+                projectName,
+                projectId,
+                target: addSubtaskBtn,
+                defaultDate: new Date(),
+                heading: plugin.t("taskContextMenu.addSubtask"),
+                onCreated: async (created) => {
+                    await plugin.reparentTask(created, currentTask);
+                }
+            });
+        };
 
         // ---- 底部：清单 / 优先级 / 日期 ----
         const footer = container.createDiv("dida-task-detail-footer");

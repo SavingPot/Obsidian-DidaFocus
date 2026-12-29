@@ -3,10 +3,12 @@ import { RRuleParser } from "../core/RRuleParser";
 import { nextMonday, startOfDay } from "../dateUtils";
 import DidaFocusPlugin from "../main";
 import { DatePickerModal } from "../modals/DatePickerModal";
+import { CompactRepeatSettings } from "../modals/CompactRepeatSettings";
 import { createQuickDateScheduleValue, shiftTaskScheduleDates } from "../taskSchedule";
-import { parseTaskLine, tasksRepeatToRRule } from "../taskLineFormat";
+import { formatTaskLine, normalizeTaskTags, parseTaskLine } from "../taskLineFormat";
 import { getVisibleViewport } from "../viewport";
 import { TaskMenuBase } from "./TaskMenuBase";
+import { TaskTagMenu, collectExistingTags } from "./TaskTagMenu";
 
 type QuickDateKind = "today" | "tomorrow" | "dayAfterTomorrow" | "nextWeek" | "clear";
 
@@ -70,7 +72,9 @@ export class TaskActionMenu extends TaskMenuBase {
                 title: parsed?.title || "",
                 date: dateMatch ? dateMatch[1] : null,
                 status: parsed?.checkbox === "x" ? 2 : 0,
-                line: this.cursor.line
+                tags: parsed?.hasTagsSection ? normalizeTaskTags(parsed.tags) : null,
+                line: this.cursor.line,
+                lineText: lineContent
             };
         } catch (t) {
             return null;
@@ -277,58 +281,32 @@ export class TaskActionMenu extends TaskMenuBase {
                     if (parsed && parsed.didaId) {
                         const didaId = parsed.didaId;
                         const status = parsed.checkbox === "x" ? 2 : 0;
-                        const title = parsed.title;
-                        const dateRegex = /^(\s*)-\s\[[ x]\]\s*(.+)📅\s*(\d{4}-\d{2}-\d{2})(.*)$/;
-                        const dateMatch = line.match(dateRegex);
-                        const newTitle = title;
-                        const parsedDateMatch = parsed.dueDate ? parsed.dueDate.match(/(\d{4}-\d{2}-\d{2})/) : null;
-                        const newDate = parsedDateMatch ? parsedDateMatch[1] : (dateMatch ? dateMatch[3] : null);
-                        let titleChanged = false;
-                        let dateChanged = false;
-                        let statusChanged = false;
-                        if (this.initialTaskInfo) {
-                            if (title && title !== this.initialTaskInfo.title) titleChanged = true;
-                            const oldDate = this.initialTaskInfo.date || null;
-                            if (newDate !== oldDate) dateChanged = true;
-                            const oldStatus = this.initialTaskInfo.status || 0;
-                            if (status !== oldStatus) statusChanged = true;
-                        } else {
-                            titleChanged = !!title;
-                            dateChanged = !!newDate;
-                        }
+                        const initial = this.initialTaskInfo;
+                        const lineChanged = !!initial && line !== initial.lineText;
+                        const statusChanged = !!initial && status !== (initial.status || 0);
                         // 延迟回调执行前重新读当前行：期间若已被菜单动作改写，旧快照的同步必须放弃。
                         const readCurrentLine = () => {
                             try {
                                 if (this.plugin.isTaskActionInProgress) return null;
-                                const current = parseTaskLine(this.editor?.getLine(this.cursor?.line || 0) || "");
+                                const currentLine = this.editor?.getLine(this.cursor?.line || 0) || "";
+                                const current = parseTaskLine(currentLine);
                                 if (!current || current.didaId !== didaId) return null;
-                                const currentDateMatch = current.dueDate ? current.dueDate.match(/(\d{4}-\d{2}-\d{2})/) : null;
                                 return {
-                                    title: current.title,
-                                    date: currentDateMatch ? currentDateMatch[1] : null,
+                                    parsed: current,
                                     status: current.checkbox === "x" ? 2 : 0
                                 };
                             } catch (t) {
                                 return null;
                             }
                         };
-                        if (titleChanged && title) {
+                        if (lineChanged) {
                             setTimeout(() => {
                                 try {
                                     const current = readCurrentLine();
-                                    if (!current || current.title !== title) return;
-                                    this.plugin.handleTitleChange(didaId, title);
+                                    if (!current) return;
+                                    void this.plugin.syncMarkdownTaskFieldsToTask(didaId, current.parsed);
                                 } catch (t) { }
-                            }, 100);
-                        }
-                        if (dateChanged && newDate) {
-                            setTimeout(() => {
-                                try {
-                                    const current = readCurrentLine();
-                                    if (!current || current.date !== newDate) return;
-                                    this.plugin.handleDateChange(didaId, newDate, newTitle);
-                                } catch (t) { }
-                            }, 150);
+                            }, 180);
                         }
                         if (statusChanged) {
                             setTimeout(async () => {
@@ -415,20 +393,26 @@ export class TaskActionMenu extends TaskMenuBase {
         this.renderPrioritySection(this.menuElement);
         this.addSeparator(this.menuElement);
         this.addMenuItem(this.menuElement, {
-            icon: "search",
-            label: this.plugin.t("actionMenu.linkSearch"),
-            onClick: () => {
-                this.closeForAction();
-                this.onAction("search");
-            }
-        });
-        this.addMenuItem(this.menuElement, {
             icon: "repeat",
             label: this.plugin.t("actionMenu.repeat"),
-            submenu: "repeat"
+            onClick: () => this.openRepeatMenu()
         });
-        if (this.getParsedCurrentLine()?.didaId) {
+        const parsedCurrent = this.getParsedCurrentLine();
+        if (parsedCurrent?.didaId) {
+            this.addMenuItem(this.menuElement, {
+                icon: "tag",
+                label: this.plugin.t("taskContextMenu.tags"),
+                onClick: () => this.openTagMenu()
+            });
             this.addSeparator(this.menuElement);
+            this.addMenuItem(this.menuElement, {
+                icon: "locate-fixed",
+                label: this.plugin.t("actionMenu.locateInDidaFocus"),
+                onClick: () => {
+                    this.closeForAction();
+                    this.onAction("locate");
+                }
+            });
             this.addMenuItem(this.menuElement, {
                 icon: "unlink",
                 label: this.plugin.t("actionMenu.unlink"),
@@ -560,26 +544,65 @@ export class TaskActionMenu extends TaskMenuBase {
         ).open();
     }
 
-    protected buildSubmenu(kind: string, submenu: HTMLElement): void {
-        if (kind === "repeat") this.buildRepeatSubmenu(submenu);
+    private openRepeatMenu(): void {
+        const parsed = this.getParsedCurrentLine();
+        const anchor = this.getDatePickerAnchor();
+        const baseDateValue = parsed?.dueDate || parsed?.startDate || null;
+        const baseDate = baseDateValue ? new Date(baseDateValue) : null;
+        this.closeForAction();
+        new CompactRepeatSettings(
+            this.app,
+            this.plugin,
+            (flag) => this.onAction("repeat", { repeatFlag: flag || null }),
+            anchor,
+            { initialFlag: parsed?.repeatFlag || null, baseDate }
+        ).show();
     }
 
-    private buildRepeatSubmenu(submenu: HTMLElement): void {
-        const options = [
-            { labelKey: "repeat.daily", text: "every day" },
-            { labelKey: "repeat.weekly", text: "every week" },
-            { labelKey: "repeat.monthly", text: "every month" },
-            { labelKey: "repeat.yearly", text: "every year" }
-        ] as const;
-        options.forEach((item) => {
-            this.addMenuItem(submenu, {
-                icon: "repeat",
-                label: this.plugin.t(item.labelKey),
-                onClick: () => {
-                    this.closeForAction();
-                    this.onAction("repeat", { repeatFlag: item.text ? tasksRepeatToRRule(item.text) : null });
-                }
-            });
-        });
+    private openTagMenu(): void {
+        const parsed = this.getParsedCurrentLine();
+        if (!parsed?.didaId) return;
+        const didaId = parsed.didaId;
+        const editor = this.editor;
+        const cursor = this.cursor;
+        const anchor = this.getDatePickerAnchor();
+        const anchorRect = anchor?.getBoundingClientRect();
+        const task = this.plugin.settings.tasks.find(t => t.didaId === didaId);
+        const initialTags = parsed.hasTagsSection ? normalizeTaskTags(parsed.tags) : normalizeTaskTags(task?.tags || []);
+        this.closeForAction();
+
+        let changed = false;
+        const applyTags = async (tags: string[]) => {
+            const liveTask = this.plugin.settings.tasks.find(t => t.didaId === didaId);
+            if (!liveTask || !editor || !cursor) return;
+            liveTask.tags = normalizeTaskTags(tags);
+            liveTask.updatedAt = new Date().toISOString();
+            changed = true;
+            const currentLine = editor.getLine(cursor.line);
+            const nextLine = formatTaskLine(currentLine, { tags: liveTask.tags }, this.plugin.t("common.untitledTask"));
+            if (nextLine !== currentLine) editor.setLine(cursor.line, nextLine);
+            this.plugin.refreshTaskView();
+            await this.plugin.saveSettings();
+        };
+
+        new TaskTagMenu({
+            plugin: this.plugin,
+            anchorRect: anchorRect || { left: 0, right: 0, top: 0, bottom: 0 },
+            verticalAlign: "top",
+            anchorEl: anchor,
+            initialTags,
+            existingTags: collectExistingTags(this.plugin),
+            onChange: (tags) => void applyTags(tags),
+            onClose: () => {
+                if (!changed) return;
+                const liveTask = this.plugin.settings.tasks.find(t => t.didaId === didaId);
+                if (!liveTask) return;
+                this.plugin.refreshTaskView();
+                void this.plugin.saveSettings().then(() => {
+                    if (!liveTask.didaId || !this.plugin.settings.accessToken) return;
+                    return this.plugin.updateTaskInDidaList(liveTask);
+                }).catch(() => { });
+            }
+        }).open();
     }
 }

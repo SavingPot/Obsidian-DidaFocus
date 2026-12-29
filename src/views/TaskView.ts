@@ -87,6 +87,8 @@ export class TaskViewSurface extends Component {
     private surfaceClosed = false;
     private viewportSyncRelease: (() => void) | null = null;
     searchQuery: string;
+    /** 搜索框是否展开；存在搜索词时默认保持展开。 */
+    private taskSearchExpanded = false;
     taskStatusFilter: "active" | "completed";
     completedDateFilter: "last7" | "last30" | "last90";
     isComposing: boolean;
@@ -846,7 +848,20 @@ export class TaskViewSurface extends Component {
             this.renderTaskList();
         };
 
-        const searchField = searchRow.createDiv("dida-task-search-field");
+        const searchOpen = this.taskSearchExpanded || !!this.searchQuery.trim();
+        if (searchOpen) this.taskSearchExpanded = true;
+
+        const searchToggleBtn = searchRow.createEl("button", {
+            cls: searchOpen ? "dida-task-search-toggle is-active" : "dida-task-search-toggle"
+        });
+        searchToggleBtn.type = "button";
+        const searchLabel = this.taskStatusFilter === "completed" ? this.t("taskView.searchCompleted") : this.t("taskView.searchTasks");
+        searchToggleBtn.setAttribute("aria-label", searchLabel);
+        searchToggleBtn.setAttribute("aria-pressed", searchOpen ? "true" : "false");
+        setTooltip(searchToggleBtn, searchLabel);
+        setIconElement(searchToggleBtn, "search");
+
+        const searchField = searchRow.createDiv(searchOpen ? "dida-task-search-field" : "dida-task-search-field is-collapsed");
         const searchInput = searchField.createEl("input", {
             type: "text",
             cls: "dida-task-search-input",
@@ -868,6 +883,25 @@ export class TaskViewSurface extends Component {
         clearBtn.onclick = () => {
             searchInput.value = "";
             this.debouncedSearch("");
+            searchInput.focus();
+        };
+        searchToggleBtn.onclick = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (this.taskSearchExpanded) {
+                searchInput.value = "";
+                this.taskSearchExpanded = false;
+                searchField.addClass("is-collapsed");
+                searchToggleBtn.removeClass("is-active");
+                searchToggleBtn.setAttribute("aria-pressed", "false");
+                this.debouncedSearch("");
+                return;
+            }
+            this.taskSearchExpanded = true;
+            searchField.removeClass("is-collapsed");
+            searchToggleBtn.addClass("is-active");
+            searchToggleBtn.setAttribute("aria-pressed", "true");
+            searchInput.focus();
         };
 
     }
@@ -1273,6 +1307,122 @@ export class TaskViewSurface extends Component {
         return button;
     }
 
+    /** 定位前展开被折叠的父任务/分组并清理会隐藏任务的筛选条件。 */
+    revealTask(task: DidaTask) {
+        if (!task) return;
+        let changed = false;
+        if (task.status === 2 && this.taskStatusFilter !== "completed") {
+            this.taskStatusFilter = "completed";
+            changed = true;
+        } else if (task.status !== 2 && this.taskStatusFilter !== "active") {
+            this.taskStatusFilter = "active";
+            changed = true;
+        }
+        if (this.searchQuery.trim()) {
+            this.searchQuery = "";
+            changed = true;
+        }
+        if (this.dateFilter) {
+            this.dateFilter = null;
+            changed = true;
+        }
+        const collapsedStates = this.plugin.settings.childTaskCollapsedStates || {};
+        const tasks = this.plugin.settings.tasks || [];
+        const byKey = new Map<string, DidaTask>();
+        for (const candidate of tasks) {
+            const key = getDidaTaskTreeKey(candidate);
+            if (key) byKey.set(key, candidate);
+        }
+        let current: DidaTask | undefined = task;
+        const seen = new Set<string>();
+        while (current) {
+            const currentKey = getDidaTaskTreeKey(current);
+            if (!currentKey || seen.has(currentKey)) break;
+            seen.add(currentKey);
+            const parentKey = current.parentId || "";
+            if (parentKey && collapsedStates[parentKey] === true) {
+                delete collapsedStates[parentKey];
+                changed = true;
+            }
+            const parent = parentKey ? byKey.get(parentKey) : undefined;
+            if (parent) {
+                const parentTreeKey = getDidaTaskTreeKey(parent);
+                if (parentTreeKey && collapsedStates[parentTreeKey] === true) {
+                    delete collapsedStates[parentTreeKey];
+                    changed = true;
+                }
+            }
+            current = parent;
+        }
+        const projectStates = this.plugin.settings.projectCollapsedStates || {};
+        const projectName = task.projectName;
+        if (projectName && projectStates[projectName]) {
+            projectStates[projectName] = false;
+            changed = true;
+        }
+        const allTaskListsKey = "__didafocus_all_task_lists__";
+        if (projectStates[allTaskListsKey]) {
+            projectStates[allTaskListsKey] = false;
+            changed = true;
+        }
+        if (this.viewMode === "timeblock") {
+            const dates = getCalendarTaskDates(task, task.status === 2);
+            const firstDate = dates[0] || null;
+            if (task.status === 2 && !this.showCompletedInCalendar) {
+                this.showCompletedInCalendar = true;
+                this.calendarCompletedMonthKey = "";
+                changed = true;
+                void this.ensureCalendarCompletedTasks();
+            }
+            if (firstDate) {
+                if (this.calendarMode === "year") {
+                    this.calendarMode = "month";
+                    this.selectedDate = new Date(firstDate);
+                    this.calendarDisplayDate = new Date(firstDate);
+                    changed = true;
+                } else if (this.calendarMode === "month" || this.calendarMode === "week") {
+                    const range = this.calendarMode === "month"
+                        ? getCalendarMonthRange(this.calendarDisplayDate)
+                        : getCalendarWeekRange(this.calendarDisplayDate);
+                    const inRange = dates.some((date) => {
+                        const day = new Date(date);
+                        day.setHours(0, 0, 0, 0);
+                        return day.getTime() >= range.startDate.getTime() && day.getTime() <= range.endDate.getTime();
+                    });
+                    if (!inRange) {
+                        this.selectedDate = new Date(firstDate);
+                        this.calendarDisplayDate = new Date(firstDate);
+                        changed = true;
+                    }
+                } else if (this.calendarMode === "day") {
+                    const selectedKey = this.selectedDate ? getCalendarDateKey(this.selectedDate) : "";
+                    const onSelectedDay = dates.some((date) => getCalendarDateKey(date) === selectedKey);
+                    if (!onSelectedDay) {
+                        this.selectedDate = new Date(firstDate);
+                        this.calendarDisplayDate = new Date(firstDate);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if (changed) {
+            void this.renderTaskList();
+        }
+    }
+
+    /** 月视图里任务被「+N」溢出隐藏时，切到该任务日期的日视图确保能定位到任务块。 */
+    revealTaskInCalendarDay(task: DidaTask): boolean {
+        if (!task || this.viewMode !== "timeblock" || this.calendarMode === "day") return false;
+        const dates = getCalendarTaskDates(task, task.status === 2);
+        const firstDate = dates[0];
+        if (!firstDate) return false;
+        this.calendarMode = "day";
+        this.selectedDate = new Date(firstDate);
+        this.calendarDisplayDate = new Date(firstDate);
+        void this.renderTaskList();
+        return true;
+    }
+
     private buildTaskRowSignature(
         task: DidaTask,
         taskKey: string,
@@ -1331,6 +1481,7 @@ export class TaskViewSurface extends Component {
         const visualDepth = Math.min(depth, 8);
         taskItem.style.setProperty("--dida-task-depth", String(visualDepth));
         if (visualDepth === 0) taskItem.style.setProperty("--dida-task-project-inset", "8px");
+        else taskItem.style.removeProperty("--dida-task-project-inset");
         taskItem.style.paddingLeft = `calc(${visualDepth * 18}px + var(--dida-task-project-inset, 0px))`;
         if (!Platform.isMobile) taskItem.setAttribute("draggable", "true");
         else taskItem.removeAttribute("draggable");
@@ -3460,6 +3611,7 @@ export class TaskViewSurface extends Component {
             chip.setAttribute("data-chip-key", domKey);
             chip.setAttribute("data-task-key", domKey);
             this.bindCalendarEntryContextMenu(chip, task);
+            this._enableTaskDragToMarkdown(chip, task);
             managed.push({ key: domKey, element: chip });
         });
         if (moreCount > 0) {
@@ -3571,6 +3723,7 @@ export class TaskViewSurface extends Component {
             barEl.setAttribute("data-bar-key", taskKey);
             barEl.setAttribute("data-task-key", taskKey);
             this.bindCalendarEntryContextMenu(barEl, bar.task);
+            this._enableTaskDragToMarkdown(barEl, bar.task);
             managed.push({ key: taskKey, element: barEl });
         });
         this.reconcileKeyedElements(barLayer, "data-bar-key", managed);
@@ -6682,9 +6835,15 @@ export class TaskViewSurface extends Component {
         return indexA !== -1 && indexA === indexB;
     }
 
-    toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab") {
+    toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab", options?: { ensureOpen?: boolean }) {
         if (this.taskDetailsPopup && (this.taskDetailsPopup.isAnchoredTo(taskItem)
             || this.isSameTaskForDetails(this.taskDetailsTask, task))) {
+            if (options?.ensureOpen) {
+                if (!this.taskDetailsPopup.isAnchoredTo(taskItem)) this.taskDetailsPopup.retarget(taskItem);
+                else this.taskDetailsPopup.reposition();
+                this.syncTaskActiveHighlight();
+                return;
+            }
             this.closeTaskDetailsPopup();
             return;
         }
@@ -7215,9 +7374,12 @@ export class TaskViewSurface extends Component {
         if (!task) return;
         task.repeatFlag = repeatFlag || undefined;
         task.updatedAt = new Date().toISOString();
-        // 先刷新界面，保存/远端同步在后台继续
+        // 先刷新界面，保存/原生任务同步/远端同步在后台继续
         this.renderTaskList();
         await this.plugin.saveSettings();
+        if (task.didaId) {
+            await this.updateNativeTaskDueDate(task, task.dueDate, task.dueDate);
+        }
         if (this.plugin.settings.accessToken && task.didaId) {
             setTimeout(async () => {
                 try { await this.plugin.updateTaskInDidaList(task); } catch (e) { }
@@ -7229,14 +7391,41 @@ export class TaskViewSurface extends Component {
 
     _enableTaskDragToMarkdown(element: HTMLElement, task: DidaTask) {
         if (!element || !task) return;
-        if (Platform.isMobile || !task.didaId) return;
+        if (Platform.isMobile || !task.didaId) {
+            element.removeAttribute("draggable");
+            element.ondragstart = null;
+            element.ondragend = null;
+            return;
+        }
         (element as any).__didaTask = task;
         element.dataset.didaDragBound = "1";
+        element.setAttribute("draggable", "true");
+        element.ondragstart = (e) => {
+            e.stopPropagation();
+            element.classList.add("dragging");
+            if (!e.dataTransfer) return;
+            const payload = this._buildDidaTaskDragPayload(task);
+            if (!payload) return;
+            e.dataTransfer.effectAllowed = "copyMove";
+            e.dataTransfer.setData("text/plain", payload);
+            element.classList.add("dida-task-dragging");
+        };
+        element.ondragend = (e) => {
+            e.stopPropagation();
+            element.classList.remove("dragging");
+            if (element.classList.contains("dida-task-dragging")) {
+                element.classList.remove("dida-task-dragging");
+                setTimeout(() => this._collapseActiveMarkdownEditorSelectionAfterSidebarTaskDrop(), 0);
+            }
+            element.classList.remove("dida-task-drop-parent-target");
+        };
     }
 
     _buildDidaTaskDragPayload(task: DidaTask): string {
         if (!task || !task.didaId) return "";
-        return buildDidaTaskDragPayload(task, this.plugin.settings.tasks || [], "", this.t("common.untitledTask"));
+        return buildDidaTaskDragPayload(task, this.plugin.settings.tasks || [], "", this.t("common.untitledTask"), {
+            trailingNewline: this.plugin.settings.dragTaskToNoteAddNewline !== false
+        });
     }
 
     _collapseActiveMarkdownEditorSelectionAfterSidebarTaskDrop() {
@@ -7367,8 +7556,16 @@ export class TaskView extends ItemView {
         this.surface?.updateSyncButtonState();
     }
 
-    toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab") {
-        this.surface?.toggleTaskDetails(taskItem, task, tab);
+    toggleTaskDetails(taskItem: HTMLElement, task: any, tab: string = "task-tab", options?: { ensureOpen?: boolean }) {
+        this.surface?.toggleTaskDetails(taskItem, task, tab, options);
+    }
+
+    revealTask(task: DidaTask) {
+        this.surface?.revealTask(task);
+    }
+
+    revealTaskInCalendarDay(task: DidaTask): boolean {
+        return this.surface ? this.surface.revealTaskInCalendarDay(task) : false;
     }
 
     updateTaskSchedule(index: number, value: TaskScheduleValue | null) {

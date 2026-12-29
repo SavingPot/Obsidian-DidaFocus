@@ -45,6 +45,16 @@ function task(id: string, title: string, parentId: string | null = null): DidaTa
 {
     const tasks = [
         task("root", "主任务"),
+        task("child", "子任务", "root")
+    ];
+    const plain = buildDidaTaskDragPayload(tasks[0], tasks);
+    const withNewline = buildDidaTaskDragPayload(tasks[0], tasks, "", "无标题任务", { trailingNewline: true });
+    assert.equal(withNewline, `${plain}\n`);
+}
+
+{
+    const tasks = [
+        task("root", "主任务"),
         task("child", "子任务", "root"),
         task("grand", "孙任务", "child")
     ];

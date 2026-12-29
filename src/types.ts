@@ -395,6 +395,10 @@ export interface DidaFocusSettings {
 
     enableNativeTaskSync: boolean;
     enableIndentedSubtasks: boolean;
+    /** 笔记中带双向链接的任务被删除时的处理方式：同步删除 / 保留 / 询问。 */
+    markdownLinkedTaskDeletion?: "delete" | "keep" | "ask";
+    /** 拖任务到笔记写入 Markdown 时是否在末尾自动换行一次（默认开启）。 */
+    dragTaskToNoteAddNewline?: boolean;
 
     completionSoundEnabled: boolean;
     completionSoundPath: string;
@@ -543,6 +547,8 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     autoCleanInterval: 1,
     enableNativeTaskSync: true,
     enableIndentedSubtasks: false,
+    markdownLinkedTaskDeletion: "ask",
+    dragTaskToNoteAddNewline: true,
     completionSoundEnabled: true,
     completionSoundPath: "",
     taskNoteSyncTargetBlockHeader: "> [!todo]",

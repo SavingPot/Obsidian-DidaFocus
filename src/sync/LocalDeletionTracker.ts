@@ -1,9 +1,46 @@
 import { App, normalizePath, TFile } from "obsidian";
-import { DidaFocusSettings, SyncDeletionCandidate } from "../types";
+import { DidaFocusSettings, DidaTask, NativeTaskLinkRecord, SyncDeletionCandidate } from "../types";
+import { parseTaskLine } from "../taskLineFormat";
 
 interface LocalDeletionHost {
     settings: DidaFocusSettings;
     saveSettings(): Promise<void>;
+}
+
+export interface LinkedMarkdownTask {
+    didaId: string;
+    title: string;
+}
+
+export function collectLinkedTasksFromContent(content: string): LinkedMarkdownTask[] {
+    const result: LinkedMarkdownTask[] = [];
+    const seen = new Set<string>();
+    let inFence = false;
+    let fenceChar = "";
+    for (const line of content.split(/\r?\n/)) {
+        const fenceMatch = line.trimStart().match(/^(`{3,}|~{3,})/);
+        if (fenceMatch) {
+            const marker = fenceMatch[1][0];
+            if (!inFence) {
+                inFence = true;
+                fenceChar = marker;
+            } else if (marker === fenceChar) {
+                inFence = false;
+                fenceChar = "";
+            }
+            continue;
+        }
+        if (inFence) continue;
+        const parsed = parseTaskLine(line);
+        if (!parsed || (parsed.checkbox !== " " && parsed.checkbox !== "x")) continue;
+        const fallbackLink = parsed.didaId ? null : line.match(/\[[^\]]*\]\(obsidian:\/\/dida-task\?didaId=([^)&\s]+)\)/);
+        const didaId = parsed.didaId || (fallbackLink ? decodeURIComponent(fallbackLink[1]) : null);
+        if (!didaId || seen.has(didaId)) continue;
+        seen.add(didaId);
+        const title = (parsed.title || "").replace(/\s*\[[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[^)]+\)\s*/, "").trim() || didaId;
+        result.push({ didaId, title });
+    }
+    return result;
 }
 
 export class LocalDeletionTracker {
@@ -14,25 +51,41 @@ export class LocalDeletionTracker {
         return this.host.settings.syncDeletionCandidates;
     }
 
+    private linkIndex(): Record<string, NativeTaskLinkRecord> {
+        if (!this.host.settings.nativeTaskLinkIndex || typeof this.host.settings.nativeTaskLinkIndex !== "object") {
+            this.host.settings.nativeTaskLinkIndex = {};
+        }
+        return this.host.settings.nativeTaskLinkIndex;
+    }
+
+    private findLocalTask(didaId: string): DidaTask | undefined {
+        return (this.host.settings.tasks || []).find(task => task.didaId === didaId);
+    }
+
     async scan(): Promise<number> {
         const detected = new Map<string, SyncDeletionCandidate>();
-        const detached = new Set(Array.isArray(this.host.settings.detachedSyncEntities) ? this.host.settings.detachedSyncEntities : []);
+        const detachedList = Array.isArray(this.host.settings.detachedSyncEntities) ? [...this.host.settings.detachedSyncEntities] : [];
+        const detached = new Set(detachedList);
+        let detachedChanged = false;
         const existing = new Map(this.list().map(candidate => [candidate.id, candidate]));
-        const previousLinkIndex = this.host.settings.nativeTaskLinkIndex || {};
+        const previousLinkIndex = this.linkIndex();
         const currentLinkIndex: DidaFocusSettings["nativeTaskLinkIndex"] = {};
 
         for (const file of this.app.vault.getMarkdownFiles()) {
             const content = await this.app.vault.cachedRead(file);
-            const matches = content.matchAll(/obsidian:\/\/dida-task\?didaId=([^)&\s]+)/g);
-            for (const match of matches) {
-                const remoteId = decodeURIComponent(match[1]);
-                if (detached.has(`task:${remoteId}`)) continue;
-                const task = (this.host.settings.tasks || []).find(item => item.didaId === remoteId);
+            for (const link of collectLinkedTasksFromContent(content)) {
+                const remoteId = link.didaId;
+                const key = `task:${remoteId}`;
+                if (detached.has(key)) {
+                    detached.delete(key);
+                    detachedChanged = true;
+                }
+                const task = this.findLocalTask(remoteId);
                 const previous = previousLinkIndex[remoteId];
                 currentLinkIndex[remoteId] = previous?.path === file.path ? previous : {
                     remoteId,
                     path: file.path,
-                    title: task?.title || previousLinkIndex[remoteId]?.title || remoteId,
+                    title: task?.title || link.title || previous?.title || remoteId,
                     lastSeenAt: new Date().toISOString()
                 };
             }
@@ -40,7 +93,7 @@ export class LocalDeletionTracker {
 
         for (const [remoteId, previous] of Object.entries(previousLinkIndex)) {
             const key = `task:${remoteId}`;
-            const task = (this.host.settings.tasks || []).find(item => item.didaId === remoteId);
+            const task = this.findLocalTask(remoteId);
             if (!task || detached.has(key) || currentLinkIndex[remoteId]) continue;
             const file = this.app.vault.getAbstractFileByPath(normalizePath(previous.path));
             detected.set(key, existing.get(key) || {
@@ -107,12 +160,211 @@ export class LocalDeletionTracker {
             if (!taskExists && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
         });
         const next = [...detected.values()];
-        const changed = JSON.stringify(this.list()) !== JSON.stringify(next)
+        let changed = JSON.stringify(this.list()) !== JSON.stringify(next)
             || JSON.stringify(previousLinkIndex) !== JSON.stringify(nextLinkIndex);
         this.host.settings.syncDeletionCandidates = next;
         this.host.settings.nativeTaskLinkIndex = nextLinkIndex;
+        if (detachedChanged) {
+            this.host.settings.detachedSyncEntities = Array.from(detached);
+            changed = true;
+        }
         if (changed) await this.host.saveSettings();
         return next.length;
+    }
+
+    async seedTaskLinksForFiles(
+        entries: Array<{ path: string; links: LinkedMarkdownTask[] }>,
+        failedPaths: Set<string> = new Set()
+    ): Promise<NativeTaskLinkRecord[]> {
+        const index = this.linkIndex();
+        const current = new Map<string, { path: string; title: string }>();
+        for (const entry of entries) {
+            const path = normalizePath(entry.path);
+            for (const link of entry.links) {
+                if (!link.didaId || current.has(link.didaId)) continue;
+                current.set(link.didaId, { path, title: link.title || link.didaId });
+            }
+        }
+        const removed: NativeTaskLinkRecord[] = [];
+        const next: Record<string, NativeTaskLinkRecord> = {};
+        const now = new Date().toISOString();
+        for (const [remoteId, record] of Object.entries(index)) {
+            if (!record) continue;
+            if (failedPaths.has(normalizePath(record.path)) && !current.has(remoteId)) {
+                next[remoteId] = record;
+                continue;
+            }
+            if (!current.has(remoteId)) removed.push(record);
+        }
+        for (const [remoteId, entry] of current) {
+            const previous = index[remoteId];
+            if (previous && normalizePath(previous.path) === entry.path && previous.title === entry.title) {
+                next[remoteId] = previous;
+            } else {
+                next[remoteId] = { remoteId, path: entry.path, title: entry.title, lastSeenAt: now };
+            }
+        }
+        const previousKeys = Object.keys(index);
+        const nextKeys = Object.keys(next);
+        let changed = previousKeys.length !== nextKeys.length;
+        if (!changed) {
+            changed = nextKeys.some(key => index[key] !== next[key]);
+        }
+        if (changed) {
+            this.host.settings.nativeTaskLinkIndex = next;
+            await this.host.saveSettings();
+        }
+        return removed;
+    }
+
+    async synchronizeTaskLinksForFile(filePath: string, links: LinkedMarkdownTask[]): Promise<NativeTaskLinkRecord[]> {
+        const index = this.linkIndex();
+        const path = normalizePath(filePath);
+        const current = new Map<string, LinkedMarkdownTask>();
+        for (const link of links) {
+            if (link.didaId && !current.has(link.didaId)) current.set(link.didaId, link);
+        }
+        const previousForPath = new Map<string, NativeTaskLinkRecord>();
+        for (const [remoteId, record] of Object.entries(index)) {
+            if (!record || normalizePath(record.path) !== path) continue;
+            previousForPath.set(remoteId, record);
+        }
+        const removed: NativeTaskLinkRecord[] = [];
+        let changed = false;
+        for (const [remoteId, record] of previousForPath) {
+            if (!current.has(remoteId)) {
+                removed.push(record);
+                delete index[remoteId];
+                changed = true;
+            }
+        }
+        for (const [remoteId, link] of current) {
+            const previous = index[remoteId];
+            const title = link.title || previous?.title || remoteId;
+            if (!previous) {
+                index[remoteId] = { remoteId, path, title, lastSeenAt: new Date().toISOString() };
+                changed = true;
+                continue;
+            }
+            if (normalizePath(previous.path) !== path || previous.title !== title) {
+                index[remoteId] = { remoteId, path, title, lastSeenAt: new Date().toISOString() };
+                changed = true;
+            }
+        }
+        if (changed) await this.host.saveSettings();
+        return removed;
+    }
+
+    async recordTaskLink(didaId: string, filePath: string, title?: string): Promise<void> {
+        if (!didaId) return;
+        const index = this.linkIndex();
+        const path = normalizePath(filePath);
+        const previous = index[didaId];
+        const nextTitle = title || previous?.title || didaId;
+        if (previous && normalizePath(previous.path) === path && previous.title === nextTitle) return;
+        index[didaId] = { remoteId: didaId, path, title: nextTitle, lastSeenAt: new Date().toISOString() };
+        await this.host.saveSettings();
+    }
+
+    async removeTaskLinksForFile(filePath: string): Promise<NativeTaskLinkRecord[]> {
+        const index = this.linkIndex();
+        const path = normalizePath(filePath);
+        const removed: NativeTaskLinkRecord[] = [];
+        for (const [remoteId, record] of Object.entries(index)) {
+            if (!record || normalizePath(record.path) !== path) continue;
+            removed.push(record);
+            delete index[remoteId];
+        }
+        if (removed.length > 0) await this.host.saveSettings();
+        return removed;
+    }
+
+    renameTaskLinksForFile(oldPath: string, newPath: string): void {
+        const index = this.linkIndex();
+        const oldNormalized = normalizePath(oldPath);
+        let changed = false;
+        for (const record of Object.values(index)) {
+            if (!record || normalizePath(record.path) !== oldNormalized) continue;
+            record.path = newPath;
+            changed = true;
+        }
+        if (changed) void this.host.saveSettings();
+    }
+
+    async upsertTaskDeletionCandidate(
+        task: DidaTask,
+        record: NativeTaskLinkRecord,
+        reason: SyncDeletionCandidate["reason"]
+    ): Promise<SyncDeletionCandidate> {
+        const remoteId = task.didaId || record.remoteId;
+        const id = `task:${remoteId}`;
+        const list = this.list();
+        let candidate = list.find(item => item.id === id);
+        if (candidate) {
+            candidate.path = record.path;
+            candidate.title = task.title || record.title;
+            candidate.projectId = task.projectId;
+            candidate.reason = reason;
+        } else {
+            candidate = {
+                id,
+                entityKind: "task",
+                remoteId,
+                localId: task.id,
+                path: record.path,
+                projectId: task.projectId,
+                title: task.title || record.title,
+                reason,
+                detectedAt: new Date().toISOString()
+            };
+            list.push(candidate);
+        }
+        await this.host.saveSettings();
+        return candidate;
+    }
+
+    async forgetTaskLink(didaId: string): Promise<void> {
+        const index = this.linkIndex();
+        let changed = false;
+        if (index[didaId]) {
+            delete index[didaId];
+            changed = true;
+        }
+        const previousCandidates = this.list();
+        const nextCandidates = previousCandidates.filter(candidate => !(candidate.entityKind === "task" && candidate.remoteId === didaId));
+        if (nextCandidates.length !== previousCandidates.length) {
+            this.host.settings.syncDeletionCandidates = nextCandidates;
+            changed = true;
+        }
+        const task = this.findLocalTask(didaId);
+        if (task && (task.hasLink || task.linkPath)) {
+            task.hasLink = false;
+            task.linkPath = undefined;
+            changed = true;
+        }
+        if (changed) await this.host.saveSettings();
+    }
+
+    async keepTaskLinkRemoval(didaId: string): Promise<void> {
+        const index = this.linkIndex();
+        let changed = false;
+        if (index[didaId]) {
+            delete index[didaId];
+            changed = true;
+        }
+        const previousCandidates = this.list();
+        const nextCandidates = previousCandidates.filter(candidate => !(candidate.entityKind === "task" && candidate.remoteId === didaId));
+        if (nextCandidates.length !== previousCandidates.length) {
+            this.host.settings.syncDeletionCandidates = nextCandidates;
+            changed = true;
+        }
+        const task = this.findLocalTask(didaId);
+        if (task && (task.hasLink || task.linkPath)) {
+            task.hasLink = false;
+            task.linkPath = undefined;
+            changed = true;
+        }
+        if (changed) await this.host.saveSettings();
     }
 
     async detach(candidate: SyncDeletionCandidate) {

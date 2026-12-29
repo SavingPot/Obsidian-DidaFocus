@@ -301,14 +301,15 @@ export function flattenDidaTaskTree(node: DidaTaskTreeNode): DidaTaskTreeNode[] 
     return out;
 }
 
-export function buildDidaTaskDragPayload(task: DidaTask, allTasks: DidaTask[], baseIndent: string = "", untitledLabel: string = "无标题任务"): string {
+export function buildDidaTaskDragPayload(task: DidaTask, allTasks: DidaTask[], baseIndent: string = "", untitledLabel: string = "无标题任务", options?: { trailingNewline?: boolean }): string {
     if (!task || !task.didaId) return "";
     const index = buildDidaTaskTreeIndex(allTasks || []);
     const node = buildDidaTaskTreeNode(task, index.childrenByParentId);
     const lines = flattenDidaTaskTree(node)
         .map((item) => formatTaskLineFromTask(item.task, baseIndent + "\t".repeat(item.depth), "", untitledLabel))
         .filter(Boolean);
-    return lines.join("\n");
+    if (!lines.length) return "";
+    return `${lines.join("\n")}${options?.trailingNewline ? "\n" : ""}`;
 }
 
 export function getDidaTaskPath(task: DidaTask, allTasks: DidaTask[], untitledLabel: string = "无标题任务"): string {

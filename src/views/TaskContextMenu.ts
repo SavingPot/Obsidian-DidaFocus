@@ -630,7 +630,9 @@ export class TaskContextMenu extends TaskMenuBase {
                 const liveIndex = this.view.resolveTaskOriginalIndex(this.task);
                 if (liveIndex === -1) return;
                 const liveTask = this.view.plugin.settings.tasks[liveIndex];
-                if (!liveTask?.didaId || !this.view.plugin.settings.accessToken) return;
+                if (!liveTask) return;
+                void this.view.plugin.updateNativeTaskTags(liveTask).catch(() => {});
+                if (!liveTask.didaId || !this.view.plugin.settings.accessToken) return;
                 void this.view.plugin.updateTaskInDidaList(liveTask).catch((error: any) => {
                     new Notice(error?.message || this.t("taskContextMenu.failed", { message: String(error) }));
                 });
@@ -680,14 +682,20 @@ export class TaskContextMenu extends TaskMenuBase {
             onClose: () => {
                 if (!changed) return;
                 this.view.renderTaskList();
+                const liveTasks: DidaTask[] = [];
                 for (const task of targets) {
                     const liveIndex = this.view.resolveTaskOriginalIndex(task);
                     if (liveIndex === -1) continue;
                     const liveTask = this.view.plugin.settings.tasks[liveIndex];
-                    if (!liveTask?.didaId || !this.view.plugin.settings.accessToken) continue;
+                    if (!liveTask) continue;
+                    liveTasks.push(liveTask);
+                    if (!liveTask.didaId || !this.view.plugin.settings.accessToken) continue;
                     void this.view.plugin.updateTaskInDidaList(liveTask).catch((error: any) => {
                         new Notice(error?.message || this.t("taskContextMenu.failed", { message: String(error) }));
                     });
+                }
+                if (liveTasks.length) {
+                    void this.view.plugin.updateNativeTaskTagsBatch(liveTasks).catch(() => {});
                 }
             }
         }).open();
