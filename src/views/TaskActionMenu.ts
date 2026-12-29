@@ -419,6 +419,14 @@ export class TaskActionMenu extends TaskMenuBase {
         const parsedCurrent = this.getParsedCurrentLine();
         if (parsedCurrent?.didaId) {
             this.addMenuItem(this.menuElement, {
+                icon: "list-tree",
+                label: this.plugin.t("taskContextMenu.addSubtask"),
+                onClick: () => {
+                    this.closeForAction();
+                    this.onAction("addSubtask");
+                }
+            });
+            this.addMenuItem(this.menuElement, {
                 icon: "tag",
                 label: this.plugin.t("taskContextMenu.tags"),
                 onClick: () => this.openTagMenu()

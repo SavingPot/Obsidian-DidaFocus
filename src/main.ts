@@ -18,6 +18,7 @@ import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
 import { collectLinkedTasksFromContent, LocalDeletionTracker } from './sync/LocalDeletionTracker';
 import { DIDAFOCUS_SKILL_DOC } from './skills/didafocus-skill-doc';
 import { AddTaskModal } from './modals/AddTaskModal';
+import { openAddTaskModal } from './modals/addTaskModalHost';
 import { CompletedTasksModal } from './modals/CompletedTasksModal';
 import { ProjectCreateModal } from './modals/ProjectCreateModal';
 import { ProjectDeleteConfirmModal } from './modals/ProjectDeleteConfirmModal';
@@ -3238,6 +3239,30 @@ export default class DidaFocusPlugin extends Plugin {
         }
     }
 
+    openSubtaskCreator(parentTask: DidaTask, options: { triggerElement?: HTMLElement | null; refresh?: () => void } = {}): void {
+        if (!parentTask) return;
+        const projectId = parentTask.projectId || "inbox";
+        const projectName = parentTask.projectName || this.getProjectDisplayName(INBOX_PROJECT_NAME);
+        const doc = options.triggerElement?.ownerDocument || document;
+        openAddTaskModal({
+            app: this.app,
+            plugin: this,
+            containerEl: doc.body,
+            t: (key, params) => this.t(key, params),
+            refresh: options.refresh || (() => this.refreshTaskView()),
+            projectName,
+            projectId,
+            target: options.triggerElement || null,
+            defaultDate: new Date(),
+            heading: this.t("taskContextMenu.addSubtask"),
+            onCreated: async (created) => {
+                await this.reparentTask(created, parentTask);
+                this.refreshTaskView();
+                this.refreshMarkdownTaskDisplay();
+            }
+        });
+    }
+
     async syncTaskToDidaListInBackground(task: DidaTask) {
         if (task.didaId) {
             await this.syncManager.queueOperation(task, task.status === 2 ? "complete" : "upsert");
@@ -3474,8 +3499,17 @@ export default class DidaFocusPlugin extends Plugin {
                 return;
             }
             const projects = this.getAvailableProjectConfigs().map(entry => ({ id: entry.id, name: entry.name }));
-            new AddTaskModal(this.app, async (title, project, schedule) => {
-                await this.addTask(title, project.name, project.id, true, null, schedule);
+            new AddTaskModal(this.app, async (title, project, schedule, extras) => {
+                await this.addTask(
+                    title,
+                    project.name,
+                    project.id,
+                    true,
+                    null,
+                    schedule,
+                    extras?.priority || 0,
+                    extras?.tags || []
+                );
             }, {
                 plugin: this,
                 projects,
@@ -4596,6 +4630,12 @@ export default class DidaFocusPlugin extends Plugin {
             } else if (action === "locate") {
                 const parsed = parseTaskLine(line);
                 if (parsed?.didaId) this.openTaskDetails(parsed.didaId);
+            } else if (action === "addSubtask") {
+                const parsed = parseLinkedTaskLine(line);
+                if (parsed?.didaId) {
+                    const parentTask = this.settings.tasks.find(t => t.didaId === parsed.didaId);
+                    if (parentTask) this.openSubtaskCreator(parentTask);
+                }
             } else if (action === "selectTask") {
                 if (data && data.task) {
                     this.linkTaskToLine(editor, cursor, data.task);

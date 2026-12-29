@@ -682,8 +682,17 @@ export class TimelineViewModal {
 
     showAddTaskModal(triggerElement: HTMLElement | null = null) {
         const projects = this.plugin.getAvailableProjectConfigs().map(project => ({ id: project.id, name: project.name }));
-        new AddTaskModal(this.app, (title, project, schedule) => {
-            const pending = this.plugin.addTask(title, project.name, project.id, true, null, schedule);
+        new AddTaskModal(this.app, (title, project, schedule, extras) => {
+            const pending = this.plugin.addTask(
+                title,
+                project.name,
+                project.id,
+                true,
+                null,
+                schedule,
+                extras?.priority || 0,
+                extras?.tags || []
+            );
             // addTask 在首个 await 前同步加入任务；先绘制最近事项视图并关窗，保存与远端创建继续后台执行
             this.renderTimelineView();
             void pending.catch((error: any) => {
