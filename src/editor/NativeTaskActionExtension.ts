@@ -54,7 +54,7 @@ class NativeTaskActionWidget extends WidgetType {
     constructor(
         private lineNumber: number,
         private linked: boolean,
-        private onOpen: (lineNumber: number) => void,
+        private onOpen: (lineNumber: number, event?: MouseEvent) => void,
         private onUnlinkedClick: (lineNumber: number, dom: NativeTaskActionDom) => void,
         private isArmed: (lineNumber: number) => boolean,
         private onDomAttachedWhileArmed: (lineNumber: number, dom: NativeTaskActionDom) => void,
@@ -86,7 +86,7 @@ class NativeTaskActionWidget extends WidgetType {
             event.preventDefault();
             event.stopPropagation();
             if (this.linked) {
-                this.onOpen(this.lineNumber);
+                this.onOpen(this.lineNumber, event);
             } else {
                 this.onUnlinkedClick(this.lineNumber, dom);
             }
@@ -101,7 +101,7 @@ class NativeTaskActionWidget extends WidgetType {
 
 function buildDecorations(
     view: EditorView,
-    onOpen: (lineNumber: number) => void,
+    onOpen: (lineNumber: number, event?: MouseEvent) => void,
     onUnlinkedClick: (lineNumber: number, dom: NativeTaskActionDom) => void,
     isArmed: (lineNumber: number) => boolean,
     onDomAttachedWhileArmed: (lineNumber: number, dom: NativeTaskActionDom) => void,
@@ -141,7 +141,7 @@ function buildDecorations(
 }
 
 export function createNativeTaskActionExtension(
-    onOpen: (lineNumber: number) => void,
+    onOpen: (lineNumber: number, event?: MouseEvent) => void,
     enabled: () => boolean,
     t: Translator,
     onAddToDida?: (lineNumber: number) => void | Promise<void>,

@@ -359,14 +359,14 @@ export default class DidaFocusPlugin extends Plugin {
         this.reminderNotifier = new ReminderNotifier(this);
         this.reminderNotifier.start();
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
-        this.registerEditorExtension(createNativeTaskActionExtension(lineNumber => {
+        this.registerEditorExtension(createNativeTaskActionExtension((lineNumber, event) => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
             const editor = view?.editor;
             if (!editor) return;
             const line = editor.getLine(lineNumber);
             const cursor = { line: lineNumber, ch: line.length };
             editor.setCursor(cursor);
-            this.showTaskActionMenu(editor, cursor);
+            this.showTaskActionMenu(editor, cursor, event ? { x: event.clientX, y: event.clientY } : undefined);
         }, () => this.settings.enableNativeTaskSync, (key, params) => this.t(key, params), lineNumber => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
             const editor = view?.editor;
@@ -4527,7 +4527,7 @@ export default class DidaFocusPlugin extends Plugin {
         editor.setCursor({ line: cursor.line, ch: fullTaskLine.length });
     }
 
-    showTaskActionMenu(editor: Editor, cursor: EditorPosition) {
+    showTaskActionMenu(editor: Editor, cursor: EditorPosition, anchorPoint?: { x: number; y: number }) {
         try {
             if (!this.settings.enableNativeTaskSync) return;
             if (this.currentTaskActionMenu && this.currentTaskActionMenu.isOpen && this.currentTaskActionMenu.isSamePosition(editor, cursor)) {
@@ -4540,7 +4540,7 @@ export default class DidaFocusPlugin extends Plugin {
             }
             const menu = new TaskActionMenu(this.app, this, editor, cursor, (action, data) => {
                 this.handleTaskAction(editor, cursor, action, data);
-            });
+            }, anchorPoint);
             this.currentTaskActionMenu = menu;
             menu.open();
         } catch (e) { }

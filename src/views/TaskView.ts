@@ -1549,7 +1549,15 @@ export class TaskViewSurface extends Component {
                 this.selection.selectFromContextMenu(task);
                 this.openTaskContextMenu(task, taskItem, event);
             }, { signal });
-            taskItem.addEventListener("click", (event) => this.selection.handleTaskRowSelectionClick(event, task), { capture: true, signal });
+            taskItem.addEventListener("click", (event) => {
+                if (this.taskContextMenu && event.button === 0) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.closeTaskContextMenu();
+                    return;
+                }
+                this.selection.handleTaskRowSelectionClick(event, task);
+            }, { capture: true, signal });
             taskItem.addEventListener("dragstart", (e) => {
                 e.stopPropagation();
                 taskItem.classList.add("dragging");
@@ -4332,6 +4340,12 @@ export class TaskViewSurface extends Component {
         if (!target) return;
         const item = target.closest<HTMLElement>(CALENDAR_TASK_SELECTABLE_SELECTOR);
         if (!item) return;
+        if (this.taskContextMenu && event.button === 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeTaskContextMenu();
+            return;
+        }
         const key = item.getAttribute("data-task-key") || "";
         if (!key) return;
         const task = this.buildTaskKeyMap().get(key);

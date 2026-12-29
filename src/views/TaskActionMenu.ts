@@ -22,14 +22,23 @@ export class TaskActionMenu extends TaskMenuBase {
     isOpen: boolean;
     initialTaskInfo: any;
     private suppressCloseSync = false;
+    private anchorPoint: { x: number; y: number } | null;
 
-    constructor(app: App, plugin: DidaFocusPlugin, editor: Editor, cursor: EditorPosition, onAction: (action: string, data?: any) => void) {
+    constructor(
+        app: App,
+        plugin: DidaFocusPlugin,
+        editor: Editor,
+        cursor: EditorPosition,
+        onAction: (action: string, data?: any) => void,
+        anchorPoint?: { x: number; y: number }
+    ) {
         super();
         this.app = app;
         this.plugin = plugin;
         this.editor = editor;
         this.cursor = cursor;
         this.onAction = onAction;
+        this.anchorPoint = anchorPoint || null;
         this.menuElement = null;
         this.isOpen = false;
         this.initialTaskInfo = this.extractInitialTaskInfo();
@@ -244,22 +253,32 @@ export class TaskActionMenu extends TaskMenuBase {
 
             const margin = 10;
             const vp = getVisibleViewport(this.menuElement.ownerDocument || document, window);
-            const anchorRect = this.getAnchorRect();
-            const fallbackLeft = Math.max(vp.left + margin, vp.left + vp.width / 2 - 120);
-            const fallbackTop = Math.max(vp.top + margin, vp.top + vp.height / 2 - 120);
-            const anchorLeft = anchorRect?.left ?? fallbackLeft;
-            const anchorTop = anchorRect?.top ?? fallbackTop;
-            const anchorBottom = anchorRect?.bottom ?? fallbackTop + 22;
+            let nextLeft: number;
+            let nextTop: number;
+            if (this.anchorPoint) {
+                nextLeft = this.anchorPoint.x + 6;
+                nextTop = this.anchorPoint.y + 6;
+            } else {
+                const anchorRect = this.getAnchorRect();
+                const fallbackLeft = Math.max(vp.left + margin, vp.left + vp.width / 2 - 120);
+                const fallbackTop = Math.max(vp.top + margin, vp.top + vp.height / 2 - 120);
+                const anchorLeft = anchorRect?.left ?? fallbackLeft;
+                const anchorTop = anchorRect?.top ?? fallbackTop;
+                const anchorBottom = anchorRect?.bottom ?? fallbackTop + 22;
+                nextLeft = anchorLeft;
+                nextTop = anchorBottom + 6;
+                this.menuElement.setCssStyles({ left: `${nextLeft}px`, top: `${nextTop}px` });
+                const initialRect = this.menuElement.getBoundingClientRect();
+                if (nextTop + initialRect.height > vp.bottom - margin) nextTop = anchorTop - initialRect.height - 6;
+                if (nextLeft + initialRect.width > vp.right - margin) nextLeft = vp.right - initialRect.width - margin;
+            }
 
-            this.menuElement.setCssStyles({
-                left: `${anchorLeft}px`,
-                top: `${anchorBottom + 6}px`
-            });
-
+            this.menuElement.setCssStyles({ left: `${nextLeft}px`, top: `${nextTop}px` });
             const popupRect = this.menuElement.getBoundingClientRect();
-            let nextLeft = anchorLeft;
-            let nextTop = anchorBottom + 6;
-            if (nextTop + popupRect.height > vp.bottom - margin) nextTop = anchorTop - popupRect.height - 6;
+            if (this.anchorPoint) {
+                if (nextTop + popupRect.height > vp.bottom - margin) nextTop = this.anchorPoint.y - popupRect.height - 6;
+                if (nextLeft + popupRect.width > vp.right - margin) nextLeft = this.anchorPoint.x - popupRect.width - 6;
+            }
             if (nextTop < vp.top + margin) nextTop = vp.top + margin;
             if (nextTop + popupRect.height > vp.bottom - margin) nextTop = Math.max(vp.top + margin, vp.bottom - popupRect.height - margin);
             if (nextLeft + popupRect.width > vp.right - margin) nextLeft = vp.right - popupRect.width - margin;
