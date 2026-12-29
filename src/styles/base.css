@@ -91,7 +91,7 @@
     to { opacity: 1; }
 }
 
-/* 遮罩统一：日期/时间选择遮罩（.dida-calendar-overlay）与右键菜单遮罩同色、同点按关闭行为 */
+/* 右键菜单 / 移动端浮动菜单的遮罩颜色 */
 body {
     --dida-popup-backdrop-color: rgba(0, 0, 0, 0.4);
 }

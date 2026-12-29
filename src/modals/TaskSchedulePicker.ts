@@ -63,7 +63,7 @@ export class ScopedPopup {
     onClose: (() => void) | null;
     disposers: Array<() => void> = [];
 
-    constructor(triggerElement: HTMLElement | null, scopeElement: HTMLElement | null = null, extraClass: string = "", withOverlay: boolean = true, onClose: (() => void) | null = null) {
+    constructor(triggerElement: HTMLElement | null, scopeElement: HTMLElement | null = null, extraClass: string = "", withOverlay: boolean = false, onClose: (() => void) | null = null) {
         this.triggerElement = triggerElement;
         this.scopeElement = scopeElement;
         this.extraClass = extraClass;
@@ -77,7 +77,12 @@ export class ScopedPopup {
     }
 
     open(render: (container: HTMLElement) => void): void {
-        ScopedPopup.activePopup?.close();
+        const active = ScopedPopup.activePopup;
+        if (active && this.triggerElement && active.triggerElement === this.triggerElement) {
+            active.close();
+            return;
+        }
+        active?.close();
         ScopedPopup.activePopup = this;
         const doc = this.triggerElement?.ownerDocument || this.scopeElement?.ownerDocument || document;
         if (this.withOverlay) this.overlay = doc.body.createDiv("dida-calendar-overlay dida-schedule-popup-layer");
@@ -96,6 +101,7 @@ export class ScopedPopup {
                 name: "schedule-picker",
                 zIndex: LAYER_Z.picker,
                 elements: () => [this.container, this.overlay],
+                anchors: () => [this.triggerElement],
                 outsidePointer: "dismiss",
                 escape: "dismiss",
                 scroll: () => this.position(),

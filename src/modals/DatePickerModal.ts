@@ -34,7 +34,7 @@ export class DatePickerModal {
         this.taskIndex = taskIndex;
         this.dateOnly = options.dateOnly === true;
         this.initialSchedule = options.initialSchedule || null;
-        this.popup = new ScopedPopup(triggerElement, options.scopeElement || null, options.popupClass || "", options.withOverlay !== false, options.onClose || null);
+        this.popup = new ScopedPopup(triggerElement, options.scopeElement || null, options.popupClass || "", options.withOverlay === true, options.onClose || null);
     }
 
     open(): void {

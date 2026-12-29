@@ -5,6 +5,9 @@ import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, reso
 import { DidaApiClient } from './api/DidaApiClient';
 import { RRuleParser } from './core/RRuleParser';
 import { createNativeTaskActionExtension } from './editor/NativeTaskActionExtension';
+import { createMarkdownTaskDisplayExtension } from './editor/MarkdownTaskDisplayExtension';
+import { MarkdownTaskDisplayContext, renderMarkdownTaskContent, renderMarkdownTaskInline } from './markdownTaskDisplay';
+import { getTaskPriorityClassName } from './taskViewModel';
 import { TaskNoteSyncManager } from './managers/TaskNoteSyncManager';
 import { NativeTaskSyncManager } from './managers/NativeTaskSyncManager';
 import { NoteSyncManager } from './managers/NoteSyncManager';
@@ -22,6 +25,7 @@ import { ProjectIconPickerModal } from './modals/ProjectIconPickerModal';
 import { ProjectRenameModal } from './modals/ProjectRenameModal';
 import { TaskNoteSyncModal } from './modals/TaskNoteSyncModal';
 import { TaskSuggestionPopup } from './modals/TaskSuggestionPopup';
+import { DatePickerModal } from './modals/DatePickerModal';
 import { TimelineViewModal } from './modals/TimelineViewModal';
 import { QuadrantViewModal } from './modals/QuadrantViewModal';
 import { SyncFailureModal } from './modals/SyncFailureModal';
@@ -31,7 +35,9 @@ import { LegacyInstallModal } from './modals/LegacyInstallModal';
 import { LegacyInstallInfo, applyLegacySettingsMigration, findLegacySettingsIssues } from './legacyMigration';
 import { buildCompletedTaskCacheSegment, fetchCompletedTasksByRange, filterCompletedTasksByQuery, getMonthlyCompletedTaskRanges, isCompletedTaskRangeCovered, mergeCompletedTaskCacheSegments, mergeCompletedTasks, normalizeCompletedTaskCacheSegments } from './completedTaskCache';
 import { CompletedTaskCacheSegment, CompletedTasksQuery, DEFAULT_SETTINGS, DidaNoteSyncRunSource, DidaProject, DidaFocusSettings, DidaTask, INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME, NativeTaskLinkRecord, ProjectCatalogEntry, SyncResult, TagCatalogEntry, TaskScheduleInput } from './types';
-import { applyParsedLineToTask, areTaskTagsEqual, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, normalizeTaskTags, parseLinkedTaskLine, parseTaskLine, ParsedTaskLine, TaskLineMetadata } from './taskLineFormat';
+import { applyParsedLineToTask, areTaskTagsEqual, formatLinkedTaskLine, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, normalizeTaskTags, parseLinkedTaskLine, parseTaskLine, ParsedTaskLine, TaskLineMetadata } from './taskLineFormat';
+import { applyTaskScheduleValueToTask } from './taskHostActions';
+import { TaskScheduleValue } from './taskSchedule';
 import { applyParsedLineFieldChanges } from './markdownTaskFieldSync';
 import { insertNativeSubtaskLine, removeNativeTaskLine } from './nativeSubtaskProjection';
 import { normalizeDidaTaskCollapsedStates } from './taskTree';
@@ -42,13 +48,15 @@ import { buildCompletedTaskNode, buildPomodoroStartedEvent, DIDAFOCUS_POMODORO_S
 import { COMPLETION_SOUND_DATA_URI } from "./completion-sound";
 import { disposeReminderSound, primeReminderSound } from "./reminderSound";
 import { clearReminderPopups } from "./reminderPopup";
-import { elevateMenuAboveLayers, ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, normalizeRemoteSortOrder } from './utils';
+import { elevateMenuAboveLayers, ensureTaskCompletedTime, normalizePomodoroCompletionHistory, normalizePomodoroPresetMinutes, normalizeRemoteSortOrder, showToggleMenu } from './utils';
 import { acquireViewportSync, getVisibleViewport } from './viewport';
 import { DEFAULT_INBOX_COLOR, isDefaultProjectColor, normalizeProjectColor } from './projectColor';
 import { normalizeHexColor } from './colorUtils';
 import { findTagHueInCatalog } from './tagColor';
 import { DidaTimeBlockView, TIME_BLOCK_VIEW_TYPE } from './views/DidaTimeBlockView';
 import { TaskActionMenu } from './views/TaskActionMenu';
+import { ProjectPickerMenu } from './views/ProjectPickerMenu';
+import { addTaskPriorityMenuItems } from './views/priorityMenu';
 import { TASK_VIEW_TYPE, TaskView } from './views/TaskView';
 import { InlineTaskBlockChild } from './views/InlineTaskBlockView';
 import { buildInlineTaskBlockSnippet, INLINE_TASK_BLOCK_LANGUAGE } from './inlineTaskBlock';
@@ -376,6 +384,14 @@ export default class DidaFocusPlugin extends Plugin {
             const parsed = parseTaskLine(line);
             if (parsed?.didaId) this.openTaskDetails(parsed.didaId);
         }));
+        this.registerEditorExtension(createMarkdownTaskDisplayExtension(
+            () => this.settings?.enableMarkdownTaskDidaStyle !== false,
+            (parsed, container) => {
+                const context = this.createMarkdownTaskDisplayContext();
+                renderMarkdownTaskInline(container, parsed, context);
+                if (container.childElementCount === 0) container.remove();
+            }
+        ));
 
         this.settingTab = new DidaFocusSettingTab(this.app, this);
         this.addSettingTab(this.settingTab);
@@ -384,6 +400,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.registerMarkdownCodeBlockProcessor(INLINE_TASK_BLOCK_LANGUAGE, (source, el, ctx) => {
             ctx.addChild(new InlineTaskBlockChild(el, source, this));
         });
+        this.registerMarkdownPostProcessor((el, ctx) => this.decorateRenderedMarkdownTasks(el, ctx));
 
         this.registerView(TASK_VIEW_TYPE, (leaf) => new TaskView(leaf, this));
         this.registerView(TIME_BLOCK_VIEW_TYPE, (leaf) => new DidaTimeBlockView(leaf, this));
@@ -3893,6 +3910,272 @@ export default class DidaFocusPlugin extends Plugin {
                 new Notice(this.t("error.oauthCallbackNoCode"));
             }
         });
+    }
+
+    private createMarkdownTaskDisplayContext(): MarkdownTaskDisplayContext {
+        return {
+            getTagHue: (tag) => this.getTagHue(tag),
+            getProjectColor: (projectName, didaId) => {
+                try {
+                    const task = (this.settings.tasks || []).find((item) => item.didaId === didaId)
+                        || (this.settings.completedTasks || []).find((item) => item.didaId === didaId);
+                    if (task?.projectId) {
+                        const color = this.getProjectColor(task.projectId, projectName || task.projectName);
+                        if (color) return color;
+                    }
+                    const catalog = this.getProjectCatalog();
+                    const entry = catalog.find((item) => item.name === projectName);
+                    if (entry) return this.getProjectColor(entry.id, entry.name);
+                } catch (e) { }
+                return null;
+            },
+            openLinkLabel: this.t("taskView.linkedMarkdown"),
+            onScheduleClick: (anchor, parsed) => this.openMarkdownTaskSchedulePicker(anchor, parsed),
+            onPriorityClick: (anchor, parsed) => this.openMarkdownTaskPriorityMenu(anchor, parsed),
+            onProjectClick: (anchor, parsed) => this.openMarkdownTaskProjectMenu(anchor, parsed)
+        };
+    }
+
+    private openMarkdownTaskPriorityMenu(anchor: HTMLElement, parsed: ParsedTaskLine): void {
+        const didaId = parsed?.didaId;
+        if (!didaId) return;
+        const task = this.settings.tasks.find((item) => item.didaId === didaId);
+        if (!task) return;
+        const current = task.priority || 0;
+        showToggleMenu(anchor, (menu) => {
+            addTaskPriorityMenuItems(menu, this, current, async (priority) => {
+                await this.updateMarkdownTaskPriorityFromChip(didaId, priority);
+            });
+        });
+    }
+
+    private async updateMarkdownTaskPriorityFromChip(didaId: string, priority: number): Promise<void> {
+        const idx = this.settings.tasks.findIndex((item) => item.didaId === didaId);
+        if (idx === -1) return;
+        const task = this.settings.tasks[idx];
+        if ((task.priority || 0) === priority) return;
+        task.priority = priority;
+        task.updatedAt = new Date().toISOString();
+        this.refreshTaskView();
+        await this.updateMarkdownTaskLinesForTask(task);
+        await this.saveSettings();
+        if (this.settings.accessToken && task.didaId) {
+            setTimeout(async () => {
+                try { await this.updateTaskInDidaList(task); } catch (e) { }
+            }, 0);
+        }
+    }
+
+    private openMarkdownTaskProjectMenu(anchor: HTMLElement, parsed: ParsedTaskLine): void {
+        const didaId = parsed?.didaId;
+        if (!didaId) return;
+        const task = this.settings.tasks.find((item) => item.didaId === didaId);
+        if (!task) return;
+        const info = this.resolveTaskProjectInfo(task);
+        const currentProjectId = this.isInboxProject(info.id, info.name) ? "inbox" : (task.projectId || "inbox");
+        const projects = this.getAvailableProjectConfigs()
+            .filter((project) => !project.isArchived && !!project.id)
+            .map((project) => ({ id: project.id || "inbox", name: project.name }));
+        const menu = new ProjectPickerMenu({
+            plugin: this,
+            anchor,
+            projects,
+            currentProjectId,
+            onSelect: async (project) => {
+                if (project.id === currentProjectId) return;
+                await this.moveMarkdownTaskToProject(didaId, project.id, this.getProjectDisplayName(project.name));
+            }
+        });
+        menu.open();
+    }
+
+    private async moveMarkdownTaskToProject(didaId: string, projectId: string, projectName: string): Promise<void> {
+        const task = this.settings.tasks.find((item) => item.didaId === didaId);
+        if (!task) return;
+        try {
+            const pending = this.moveTaskToProject(task, projectId);
+            await pending;
+            await this.updateMarkdownTaskLinesForTask(task);
+            this.refreshMarkdownTaskDisplay();
+            new Notice(this.t("taskView.taskMovedTo", { name: projectName }));
+        } catch (error: any) {
+            new Notice(error?.message || this.t("taskView.subtaskSetFailed"));
+        }
+    }
+
+    private openMarkdownTaskSchedulePicker(anchor: HTMLElement, parsed: ParsedTaskLine): void {
+        try {
+            const didaId = parsed?.didaId;
+            if (!didaId) return;
+            const idx = this.settings.tasks.findIndex((task) => task.didaId === didaId);
+            if (idx === -1) return;
+            const task = this.settings.tasks[idx];
+            new DatePickerModal(
+                this.app,
+                task.startDate || task.dueDate || parsed.dueDate || null,
+                async (value) => {
+                    await this.updateMarkdownTaskScheduleFromChip(didaId, value);
+                },
+                anchor,
+                this,
+                idx,
+                { popupClass: "dida-sidebar-date-popup" }
+            ).open();
+        } catch (e) { }
+    }
+
+    private async updateMarkdownTaskScheduleFromChip(didaId: string, value: TaskScheduleValue | null): Promise<void> {
+        const idx = this.settings.tasks.findIndex((task) => task.didaId === didaId);
+        if (idx === -1) return;
+        const task = this.settings.tasks[idx];
+        applyTaskScheduleValueToTask(this, task, value);
+        task.updatedAt = new Date().toISOString();
+        this.refreshTaskView();
+        await this.updateMarkdownTaskLinesForTask(task);
+        await this.saveSettings();
+        if (this.settings.accessToken && task.didaId) {
+            setTimeout(async () => {
+                try { await this.updateTaskInDidaList(task); } catch (e) { }
+            }, 0);
+        }
+    }
+
+    private async updateMarkdownTaskLinesForTask(task: DidaTask): Promise<void> {
+        if (!task?.didaId) return;
+        const metadata: TaskLineMetadata = {
+            startDate: task.startDate || null,
+            dueDate: task.dueDate || null,
+            isAllDay: task.isAllDay === true,
+            priority: task.priority || 0,
+            repeatFlag: task.repeatFlag || null,
+            projectName: task.projectName !== undefined ? (task.projectName || null) : undefined
+        };
+        const prevGuard = this._isUpdatingNativeTaskStatus;
+        this._isUpdatingNativeTaskStatus = true;
+        const updateLine = (line: string): string => {
+            const parsed = parseLinkedTaskLine(line);
+            if (!parsed || parsed.didaId !== task.didaId) return line;
+            return formatLinkedTaskLine(line, metadata, this.t("common.untitledTask"));
+        };
+        try {
+            const handledPaths = new Set<string>();
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                const view: any = leaf.view;
+                const path = view?.file?.path;
+                const editor = view?.editor;
+                if (!path || !editor || typeof editor.getValue !== "function") continue;
+                handledPaths.add(path);
+                const lines = String(editor.getValue() || "").split("\n");
+                let changed = false;
+                for (let i = 0; i < lines.length; i++) {
+                    const next = updateLine(lines[i]);
+                    if (next === lines[i]) continue;
+                    lines[i] = next;
+                    changed = true;
+                    if (typeof editor.setLine === "function") editor.setLine(i, next);
+                }
+                if (changed && typeof editor.setLine !== "function" && typeof editor.setValue === "function") {
+                    editor.setValue(lines.join("\n"));
+                }
+            }
+            const files = await this.findFilesWithDidaId(task.didaId);
+            for (const file of files) {
+                if (handledPaths.has(file.path)) continue;
+                try {
+                    const content = await this.app.vault.read(file);
+                    const lines = content.split("\n");
+                    let changed = false;
+                    for (let i = 0; i < lines.length; i++) {
+                        const next = updateLine(lines[i]);
+                        if (next !== lines[i]) {
+                            lines[i] = next;
+                            changed = true;
+                        }
+                    }
+                    if (changed) await this.app.vault.modify(file, lines.join("\n"));
+                } catch (e) { }
+            }
+        } catch (e) {
+            console.warn("[DidaFocus] update markdown task schedule failed", e);
+        } finally {
+            this._isUpdatingNativeTaskStatus = prevGuard;
+        }
+    }
+
+    private findSourceTaskLineForDidaId(text: string, didaId: string): ParsedTaskLine | null {
+        if (!text || !didaId) return null;
+        for (const line of text.split(/\r?\n/)) {
+            if (!line.includes("obsidian://dida-task") || !line.includes(didaId)) continue;
+            const parsed = parseTaskLine(line);
+            if (parsed?.didaId === didaId) return parsed;
+        }
+        return null;
+    }
+
+    private decorateRenderedMarkdownTasks(el: HTMLElement, ctx: any): void {
+        try {
+            if (this.settings?.enableMarkdownTaskDidaStyle === false) return;
+            if (!el || el.classList?.contains("dida-md-task")) return;
+            const items = Array.from(el.querySelectorAll("li.task-list-item")) as HTMLElement[];
+            if (items.length === 0) return;
+            const context = this.createMarkdownTaskDisplayContext();
+            let info = typeof ctx?.getSectionInfo === "function" ? ctx.getSectionInfo(el) : null;
+            for (const item of items) {
+                if (item.classList.contains("dida-md-task")) continue;
+                const link = item.querySelector('a[href*="obsidian://dida-task"]') as HTMLAnchorElement | null;
+                if (!link) continue;
+                const href = link.getAttribute("href") || link.href || "";
+                const didaId = parseDidaTaskHref(href);
+                if (!didaId) continue;
+                let sourceInfo = info;
+                if (!sourceInfo && typeof ctx?.getSectionInfo === "function") {
+                    sourceInfo = ctx.getSectionInfo(item);
+                }
+                const parsed = this.findSourceTaskLineForDidaId(sourceInfo?.text || "", didaId);
+                if (!parsed) continue;
+                const checkbox = Array.from(item.querySelectorAll('input.task-list-item-checkbox'))
+                    .find((input) => input.closest("li") === item) as HTMLInputElement | undefined;
+                if (!checkbox) continue;
+                const nestedLists = Array.from(item.children).filter((child) => child.matches?.("ul, ol"));
+                item.classList.add("dida-md-task");
+                if (parsed.checkbox === "x") item.classList.add("is-completed");
+                const priorityClass = getTaskPriorityClassName(parsed.priority);
+                if (priorityClass) {
+                    item.classList.add(priorityClass);
+                    checkbox.classList.add(priorityClass);
+                }
+                while (item.firstChild) item.removeChild(item.firstChild);
+                checkbox.classList.add("dida-md-task-checkbox");
+                item.appendChild(checkbox);
+                const main = document.createElement("div");
+                main.className = "dida-md-task-main";
+                renderMarkdownTaskContent(main, parsed, context);
+                item.appendChild(main);
+                for (const nested of nestedLists) item.appendChild(nested);
+            }
+        } catch (e) { }
+    }
+
+    refreshMarkdownTaskDisplay(): void {
+        try {
+            this.app.workspace.trigger("css-change");
+            for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+                const view: any = leaf.view;
+                if (!view) continue;
+                try {
+                    if (view.previewMode && typeof view.previewMode.rerender === "function") {
+                        view.previewMode.rerender(true);
+                    }
+                } catch (e) { }
+                try {
+                    const cm = view.editor?.cm;
+                    if (cm?.state && typeof cm.dispatch === "function") {
+                        const head = cm.state.selection?.main?.head ?? 0;
+                        cm.dispatch({ selection: { anchor: head } });
+                    }
+                } catch (e) { }
+            }
+        } catch (e) { }
     }
 
     private rememberMarkdownTaskStatusIntent(didaId: string, status: number): void {

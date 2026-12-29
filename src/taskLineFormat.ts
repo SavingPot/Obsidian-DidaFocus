@@ -161,11 +161,9 @@ export function parseLinkedTaskLine(line: string): ParsedTaskLine | null {
     return synthesized?.didaId ? synthesized : null;
 }
 
-export function formatTaskLine(line: string, metadata: TaskLineMetadata, untitledLabel: string = "无标题任务"): string {
-    const parsed = parseTaskLine(line);
-    if (!parsed) return line;
+function mergeTaskLineMetadata(parsed: ParsedTaskLine, metadata: TaskLineMetadata): ParsedTaskLine {
     const mergedTags = metadata.tags !== undefined ? normalizeTaskTags(metadata.tags) : parsed.tags;
-    return buildTaskLine({
+    return {
         ...parsed,
         ...metadata,
         checkbox: metadata.checkbox !== undefined ? metadata.checkbox : parsed.checkbox,
@@ -180,7 +178,26 @@ export function formatTaskLine(line: string, metadata: TaskLineMetadata, untitle
         projectName: metadata.projectName !== undefined ? metadata.projectName : parsed.projectName,
         tags: mergedTags,
         hasTagsSection: metadata.tags !== undefined ? mergedTags.length > 0 : parsed.hasTagsSection
-    }, untitledLabel);
+    };
+}
+
+export function formatTaskLine(line: string, metadata: TaskLineMetadata, untitledLabel: string = "无标题任务"): string {
+    const parsed = parseTaskLine(line);
+    if (!parsed) return line;
+    return buildTaskLine(mergeTaskLineMetadata(parsed, metadata), untitledLabel);
+}
+
+/** 更新带 Dida 链接的普通列表行（编号 / 项目符号）的字段，保留列表标记与完成日期。 */
+export function formatLinkedTaskLine(line: string, metadata: TaskLineMetadata, untitledLabel: string = "无标题任务"): string {
+    const parsedTask = parseTaskLine(line);
+    if (parsedTask) return formatTaskLine(line, metadata, untitledLabel);
+    const parsed = parseLinkedTaskLine(line);
+    if (!parsed) return line;
+    const listMatch = line.match(/^((?:(?:[ \t]*>[ \t]?))*)([ \t]*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (!listMatch) return line;
+    const doneSuffix = (line.match(/(\s*✅\s*\d{4}-\d{2}-\d{2})\s*$/) || [])[1] || "";
+    const merged = mergeTaskLineMetadata(parsed, metadata);
+    return `${listMatch[1] || ""}${listMatch[2] || ""}${listMatch[3]} ${buildTaskLineBody(merged, untitledLabel)}${doneSuffix}`.trimEnd();
 }
 
 export function formatTaskLineFromTask(task: DidaTask, indent: string = "", quotePrefix: string = "", untitledLabel: string = "无标题任务"): string {
@@ -226,14 +243,18 @@ export function formatDateOnly(value: string | null | undefined): string | null 
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function buildTaskLine(parts: ParsedTaskLine, untitledLabel: string = "无标题任务"): string {
-    const checkbox = parts.checkbox.toLowerCase() === "x" ? "x" : " ";
+function buildTaskLineBody(parts: ParsedTaskLine, untitledLabel: string = "无标题任务"): string {
     const title = (parts.title || "").trim() || untitledLabel;
     const link = parts.didaId ? ` [🔗Dida](obsidian://dida-task?didaId=${parts.didaId})` : "";
     const disconnected = parts.disconnected && !parts.didaId ? " 🗑️" : "";
     const project = parts.projectName ? ` ^[${parts.projectName}]` : "";
     const metadata = formatMetadata(parts);
-    return `${parts.quotePrefix || ""}${parts.indent}- [${checkbox}] ${title}${link}${metadata}${project}${disconnected}`.trimEnd();
+    return `${title}${link}${metadata}${project}${disconnected}`;
+}
+
+function buildTaskLine(parts: ParsedTaskLine, untitledLabel: string = "无标题任务"): string {
+    const checkbox = parts.checkbox.toLowerCase() === "x" ? "x" : " ";
+    return `${parts.quotePrefix || ""}${parts.indent}- [${checkbox}] ${buildTaskLineBody(parts, untitledLabel)}`.trimEnd();
 }
 
 function formatMetadata(parts: ParsedTaskLine): string {

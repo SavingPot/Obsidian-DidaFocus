@@ -824,6 +824,7 @@
 
     border-width: 2px !important;
     border-style: solid;
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
 /* 归档项目样式 */

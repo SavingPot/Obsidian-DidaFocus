@@ -399,6 +399,8 @@ export interface DidaFocusSettings {
     markdownLinkedTaskDeletion?: "delete" | "keep" | "ask";
     /** 拖任务到笔记写入 Markdown 时是否在末尾自动换行一次（默认开启）。 */
     dragTaskToNoteAddNewline?: boolean;
+    /** Markdown 中的关联任务是否按 DidaFocus 风格显示（日期/优先级/标签等 chip）；默认开启，只影响显示。 */
+    enableMarkdownTaskDidaStyle?: boolean;
 
     completionSoundEnabled: boolean;
     completionSoundPath: string;
@@ -549,6 +551,7 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     enableIndentedSubtasks: false,
     markdownLinkedTaskDeletion: "ask",
     dragTaskToNoteAddNewline: true,
+    enableMarkdownTaskDidaStyle: true,
     completionSoundEnabled: true,
     completionSoundPath: "",
     taskNoteSyncTargetBlockHeader: "> [!todo]",

@@ -11,7 +11,8 @@ export const STYLE_SOURCES = [
     "reminder.css",
     "menus.css",
     "modals.css",
-    "settings.css"
+    "settings.css",
+    "markdown-task.css"
 ];
 
 export const STYLES_HEADER = `/*

@@ -7,6 +7,8 @@ import { getDidaTaskTreeKey } from "../taskTree";
 import { setIconElement, showToggleMenu } from "../utils";
 import { DatePickerModal } from "../modals/DatePickerModal";
 import { DeleteConfirmModal } from "../modals/DeleteConfirmModal";
+import { ProjectPickerMenu } from "./ProjectPickerMenu";
+import { addTaskPriorityMenuItems } from "./priorityMenu";
 
 export const CALENDAR_TASK_SELECTABLE_SELECTOR = ".dida-calendar-task-chip[data-task-key], .dida-calendar-month-span-bar[data-task-key], .dida-time-block-all-day[data-task-key], .dida-time-block-task[data-task-key]";
 
@@ -291,21 +293,9 @@ export class TaskSelectionController {
                 .onClick(() => { void this.toggleSelectedTasksCompletion(); }));
             menu.addSeparator();
             menu.addItem((item) => item.setTitle(this.t("taskView.priorityLabel")).setIsLabel(true));
-            const priorityOptions: Array<{ label: string; value: number }> = [
-                { label: this.t("taskView.priorityHigh"), value: 5 },
-                { label: this.t("taskView.priorityMedium"), value: 3 },
-                { label: this.t("taskView.priorityLow"), value: 1 },
-                { label: this.t("taskView.priorityNone"), value: 0 }
-            ];
-            for (const option of priorityOptions) {
-                menu.addItem((item) => item
-                    .setTitle(option.label)
-                    .setIcon("flag")
-                    .setChecked(commonPriority === option.value)
-                    .onClick(async () => {
-                        await this.applyPriorityToSelectedTasks(option.value);
-                    }));
-            }
+            addTaskPriorityMenuItems(menu, this.plugin, commonPriority, async (priority) => {
+                await this.applyPriorityToSelectedTasks(priority);
+            });
         });
     }
 
@@ -423,13 +413,18 @@ export class TaskSelectionController {
     private moveSelectedTasks(event: MouseEvent) {
         const tasks = this.getSelectedTasksInRowOrder();
         if (!tasks.length) return;
-        showToggleMenu(event.currentTarget as HTMLElement, (menu) => {
-            for (const project of this.plugin.getAvailableProjectConfigs()) {
-                menu.addItem((item) => item.setTitle(this.plugin.getProjectDisplayName(project.name)).onClick(async () => {
-                    await this.moveSelectedTasksToProject(project);
-                }));
+        const infoList = tasks.map((task) => this.plugin.resolveTaskProjectInfo(task));
+        const firstId = infoList[0]?.id || "";
+        const commonProjectId = infoList.every((info) => info.id === firstId) ? firstId : "";
+        const menu = new ProjectPickerMenu({
+            plugin: this.plugin,
+            anchor: event.currentTarget as HTMLElement,
+            currentProjectId: commonProjectId,
+            onSelect: async (project) => {
+                await this.moveSelectedTasksToProject(project);
             }
         });
+        menu.open();
     }
 
     deleteSelectedTasks(anchorRect?: DOMRect | null): DeleteConfirmModal | null {

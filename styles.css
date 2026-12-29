@@ -32,9 +32,12 @@
     /* 语义色 */
     --dida-color-danger: #e5534b;
     --dida-color-danger-strong: #e5484d;
+    --dida-color-danger-hover: #ef2b33;
     --dida-color-warning: #d4a72c;
+    --dida-color-warning-hover: #ef8f00;
     --dida-color-info: #3b82f6;
     --dida-color-accent-blue: #4c8dd8;
+    --dida-color-accent-blue-hover: #2f7be8;
     --dida-color-link: #0066cc;
     --dida-color-link-hover: #0052a3;
 
@@ -139,7 +142,7 @@
     to { opacity: 1; }
 }
 
-/* 遮罩统一：日期/时间选择遮罩（.dida-calendar-overlay）与右键菜单遮罩同色、同点按关闭行为 */
+/* 右键菜单 / 移动端浮动菜单的遮罩颜色 */
 body {
     --dida-popup-backdrop-color: rgba(0, 0, 0, 0.4);
 }
@@ -268,7 +271,7 @@ body.dida-layer-open .suggestion-bg {
 
 /* 优先级：复选框描边与详情底部的优先级按钮都跟随优先级颜色 */
 input[type="checkbox"].dida-priority-high {
-    border-color: var(--dida-color-danger-strong) !important;
+    border-color: var(--dida-color-danger-strong);
 }
 
 input[type="checkbox"].dida-priority-high:checked {
@@ -276,8 +279,20 @@ input[type="checkbox"].dida-priority-high:checked {
     border-color: var(--dida-color-danger-strong);
 }
 
+input[type="checkbox"].dida-priority-high:hover:not(:checked) {
+    border-color: var(--dida-color-danger-hover);
+    background-color: color-mix(in srgb, var(--dida-color-danger-strong) 8%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dida-color-danger-strong) 12%, transparent);
+}
+
+input[type="checkbox"].dida-priority-high:checked:hover {
+    background-color: var(--dida-color-danger-hover);
+    border-color: var(--dida-color-danger-hover);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dida-color-danger-strong) 14%, transparent);
+}
+
 input[type="checkbox"].dida-priority-medium {
-    border-color: #f2a63b !important;
+    border-color: #f2a63b;
 }
 
 input[type="checkbox"].dida-priority-medium:checked {
@@ -285,13 +300,47 @@ input[type="checkbox"].dida-priority-medium:checked {
     border-color: #f2a63b;
 }
 
+input[type="checkbox"].dida-priority-medium:hover:not(:checked) {
+    border-color: var(--dida-color-warning-hover);
+    background-color: color-mix(in srgb, #f2a63b 8%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, #f2a63b 12%, transparent);
+}
+
+input[type="checkbox"].dida-priority-medium:checked:hover {
+    background-color: var(--dida-color-warning-hover);
+    border-color: var(--dida-color-warning-hover);
+    box-shadow: 0 0 0 2px color-mix(in srgb, #f2a63b 14%, transparent);
+}
+
 input[type="checkbox"].dida-priority-low {
-    border-color: var(--dida-color-accent-blue) !important;
+    border-color: var(--dida-color-accent-blue);
 }
 
 input[type="checkbox"].dida-priority-low:checked {
     background-color: var(--dida-color-accent-blue);
     border-color: var(--dida-color-accent-blue);
+}
+
+input[type="checkbox"].dida-priority-low:hover:not(:checked) {
+    border-color: var(--dida-color-accent-blue-hover);
+    background-color: color-mix(in srgb, var(--dida-color-accent-blue) 8%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dida-color-accent-blue) 12%, transparent);
+}
+
+input[type="checkbox"].dida-priority-low:checked:hover {
+    background-color: var(--dida-color-accent-blue-hover);
+    border-color: var(--dida-color-accent-blue-hover);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dida-color-accent-blue) 14%, transparent);
+}
+
+.dida-task-item input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low):hover:not(:checked), .dida-md-task > input.task-list-item-checkbox:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low):hover:not(:checked) {
+    border-color: var(--checkbox-border-color-hover);
+    background-color: color-mix(in srgb, var(--text-muted) 6%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-muted) 10%, transparent);
+}
+
+.dida-task-item input[type="checkbox"]:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low):checked:hover, .dida-md-task > input.task-list-item-checkbox:not(.dida-priority-high):not(.dida-priority-medium):not(.dida-priority-low):checked:hover {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--checkbox-color) 12%, transparent);
 }
 
 .dida-task-due-date {
@@ -1385,6 +1434,7 @@ body:not(.is-mobile) .dida-task-selection-bar {
 
     border-width: 2px !important;
     border-style: solid;
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
 /* 归档项目样式 */
@@ -6497,15 +6547,6 @@ lucide-repeat，原规则误写成 lucide-repeat-icon 从不命中），两段�
     width: 11px !important;
     height: 11px !important;
     flex-shrink: 0;
-}
-
-/* 自定义日历弹窗样式 */
-.dida-calendar-overlay {
-    position: fixed;
-    background: rgba(0, 0, 0, 0.1);
-    z-index: 999;
-
-    background: var(--dida-popup-backdrop-color);
 }
 
 /* ---- 未安排任务拖入时间表：跟手预览（任务块克隆）+ 落点时间提示 + 网格落点高亮 ---- */
@@ -12850,4 +12891,247 @@ z-index 必须用 Obsidian 的层变量：--layer-menu(65) < --layer-tooltip(70)
     font-size: var(--font-ui-smaller);
     line-height: 1.5;
     color: var(--text-muted);
+}
+
+/* ===== markdown-task.css ===== */
+
+/* markdown-task.css — Markdown 中关联任务的 DidaFocus 风格显示（只改样式，不改源文本） */
+
+.dida-md-task-main {
+    display: inline-block;
+    vertical-align: top;
+    min-width: 0;
+    width: calc(100% - 32px);
+    line-height: 1.45;
+}
+
+.dida-md-task > input.task-list-item-checkbox {
+    flex-shrink: 0;
+    width: var(--checkbox-size);
+    height: var(--checkbox-size);
+    margin: 0 8px 0 0;
+    border-radius: var(--dida-radius-round);
+    border-width: 2px;
+    border-style: solid;
+    vertical-align: top;
+}
+
+.dida-md-task.is-completed .dida-md-title {
+    color: var(--text-faint);
+    text-decoration: line-through;
+    opacity: 0.72;
+}
+
+.dida-md-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.dida-md-title {
+    color: var(--text-normal);
+    font-size: var(--font-text-size, 14px);
+    line-height: 1.45;
+    word-break: break-word;
+}
+
+.dida-md-title .dida-task-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 4px;
+    margin: 0 2px;
+    border-radius: 4px;
+    font-size: 10px;
+    line-height: 1.2;
+    background-color: var(--tag-background, rgba(120, 120, 120, 0.08));
+    color: var(--tag-color, var(--text-muted));
+    border: 1px solid var(--tag-border-color, rgba(120, 120, 120, 0.4));
+}
+
+.dida-md-task .dida-md-task-link, .dida-md-cm-meta .dida-md-task-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    margin-left: 5px;
+    padding: 0;
+    border: none;
+    border-radius: var(--dida-radius-sm);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    text-decoration: none;
+    opacity: 0.78;
+    cursor: pointer;
+}
+
+.dida-md-task .dida-md-task-link:hover, .dida-md-task .dida-md-task-link:focus-visible, .dida-md-cm-meta .dida-md-task-link:hover, .dida-md-cm-meta .dida-md-task-link:focus-visible {
+    color: var(--interactive-accent);
+    background: var(--background-modifier-hover);
+    opacity: 1;
+    text-decoration: none;
+}
+
+.dida-md-task .dida-md-task-link svg, .dida-md-cm-meta .dida-md-task-link svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-md-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.dida-md-meta-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--background-modifier-border);
+    background: var(--background-secondary);
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.dida-md-meta-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+}
+
+.dida-md-meta-icon svg {
+    width: 14px;
+    height: 14px;
+}
+
+.dida-md-meta-priority {
+    padding: 0 6px;
+}
+
+.dida-md-meta-priority.dida-priority-high {
+    color: var(--dida-color-danger-strong);
+    border-color: color-mix(in srgb, var(--dida-color-danger-strong) 35%, transparent);
+    background: color-mix(in srgb, var(--dida-color-danger-strong) 10%, transparent);
+}
+
+.dida-md-meta-priority.dida-priority-medium {
+    color: #f2a63b;
+    border-color: color-mix(in srgb, #f2a63b 35%, transparent);
+    background: color-mix(in srgb, #f2a63b 10%, transparent);
+}
+
+.dida-md-meta-priority.dida-priority-low {
+    color: var(--dida-color-accent-blue);
+    border-color: color-mix(in srgb, var(--dida-color-accent-blue) 35%, transparent);
+    background: color-mix(in srgb, var(--dida-color-accent-blue) 10%, transparent);
+}
+
+.dida-md-meta-clickable {
+    cursor: pointer;
+}
+
+.dida-md-meta-clickable:hover, .dida-md-meta-clickable:focus-visible {
+    color: var(--text-normal);
+    border-color: var(--background-modifier-border-hover);
+    background: var(--background-modifier-hover);
+}
+
+.dida-md-task-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+}
+
+.dida-md-task-tags .dida-task-tag-chip, .dida-md-cm-meta .dida-task-tag-chip {
+    height: 20px;
+    padding: 0 7px;
+    font-size: 11px;
+}
+
+.cm-line.dida-md-cm-task input.task-list-item-checkbox {
+    flex-shrink: 0;
+    width: var(--checkbox-size);
+    height: var(--checkbox-size);
+    margin: 0;
+    border-radius: var(--dida-radius-round);
+    border-width: 2px;
+    border-style: solid;
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.cm-line.dida-md-cm-task.dida-priority-high input.task-list-item-checkbox, .cm-line.dida-md-cm-task.dida-priority-medium input.task-list-item-checkbox, .cm-line.dida-md-cm-task.dida-priority-low input.task-list-item-checkbox {
+    border-color: var(--dida-md-priority-color);
+}
+
+.cm-line.dida-md-cm-task.dida-priority-high {
+    --dida-md-priority-color: var(--dida-color-danger-strong);
+    --dida-md-priority-hover-color: var(--dida-color-danger-hover);
+}
+
+.cm-line.dida-md-cm-task.dida-priority-medium {
+    --dida-md-priority-color: #f2a63b;
+    --dida-md-priority-hover-color: var(--dida-color-warning-hover);
+}
+
+.cm-line.dida-md-cm-task.dida-priority-low {
+    --dida-md-priority-color: var(--dida-color-accent-blue);
+    --dida-md-priority-hover-color: var(--dida-color-accent-blue-hover);
+}
+
+.dida-md-task > input.task-list-item-checkbox:checked::after, .cm-line.dida-md-cm-task input.task-list-item-checkbox:checked::after {
+    top: calc((100% - var(--checkbox-size)) / 2);
+    inset-inline-start: calc((100% - var(--checkbox-size)) / 2);
+}
+
+.cm-line.dida-md-cm-task input.task-list-item-checkbox:hover:not(:checked), .cm-line.dida-md-cm-task input.task-list-item-checkbox:active:not(:checked) {
+    border-color: var(--dida-md-priority-hover-color, var(--checkbox-border-color-hover));
+    background-color: color-mix(in srgb, var(--dida-md-priority-color, var(--text-muted)) 8%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dida-md-priority-color, var(--text-muted)) 12%, transparent);
+}
+
+.cm-line.dida-md-cm-task input.task-list-item-checkbox:checked {
+    background-color: var(--dida-md-priority-color, var(--checkbox-color));
+    border-color: var(--dida-md-priority-color, var(--checkbox-color));
+}
+
+.cm-line.dida-md-cm-task input.task-list-item-checkbox:checked:hover {
+    background-color: var(--dida-md-priority-hover-color, var(--checkbox-color-hover));
+    border-color: var(--dida-md-priority-hover-color, var(--checkbox-color-hover));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dida-md-priority-color, var(--checkbox-color)) 14%, transparent);
+}
+
+.dida-md-cm-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    vertical-align: middle;
+    margin-left: 4px;
+}
+
+.dida-md-cm-meta .dida-md-meta,
+.dida-md-cm-meta .dida-md-task-tags {
+    display: inline-flex;
+    margin-top: 0;
+}
+
+.dida-md-cm-task.is-completed {
+    color: var(--text-faint);
 }

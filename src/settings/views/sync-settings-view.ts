@@ -114,6 +114,17 @@ export class SyncSettingsView extends AbstractSettingsView {
                     await this.plugin.saveSettings();
                 }));
 
+        new Setting(nativeSection)
+            .setName(this.t("settings.sync.markdownTaskStyle.name"))
+            .setDesc(this.t("settings.sync.markdownTaskStyle.desc"))
+            .addToggle((toggle) => toggle
+                .setValue(this.plugin.settings.enableMarkdownTaskDidaStyle !== false)
+                .onChange(async (value) => {
+                    this.plugin.settings.enableMarkdownTaskDidaStyle = value;
+                    await this.plugin.saveSettings();
+                    this.plugin.refreshMarkdownTaskDisplay();
+                }));
+
         const linkedTaskDeletion = this.plugin.settings.markdownLinkedTaskDeletion;
         new Setting(nativeSection)
             .setName(this.t("settings.sync.markdownTaskDeletion.name"))

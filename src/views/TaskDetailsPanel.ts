@@ -9,6 +9,8 @@ import { DidaTask, INBOX_PROJECT_NAME } from "../types";
 import { setIconElement, setTextWithIcon, showToggleMenu } from "../utils";
 import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
 import { TaskMenuBase } from "./TaskMenuBase";
+import { ProjectPickerMenu } from "./ProjectPickerMenu";
+import { buildPriorityMenuTitle, getTaskPriorityKind, TASK_PRIORITY_MENU_OPTIONS } from "./priorityMenu";
 import { ensureFocusedElementVisible, getVisibleViewport } from "../viewport";
 import { createTaskCheckbox, renderTaskTitleElement } from "../taskPresenter";
 import { getTaskChildTasks, getTaskRowDateState } from "../taskViewModel";
@@ -202,23 +204,6 @@ function priorityLabel(plugin: DidaFocusPlugin, priority: number): string {
     return plugin.t("taskView.priorityNone");
 }
 
-function priorityClassName(priority: number): string {
-    if (priority === 5) return "high";
-    if (priority === 3) return "medium";
-    if (priority === 1) return "low";
-    return "none";
-}
-
-function buildPriorityMenuTitle(label: string, kind: string): DocumentFragment {
-    const fragment = document.createDocumentFragment();
-    const iconEl = document.createElement("span");
-    iconEl.className = `dida-priority-menu-icon dida-priority-menu-icon-${kind}`;
-    setIconElement(iconEl, "flag");
-    fragment.appendChild(iconEl);
-    fragment.appendChild(document.createTextNode(label));
-    return fragment;
-}
-
 function applyPriorityButtonState(plugin: DidaFocusPlugin, button: HTMLElement, priority: number) {
     button.classList.remove("dida-priority-high", "dida-priority-medium", "dida-priority-low");
     if (priority === 5) button.classList.add("dida-priority-high");
@@ -295,6 +280,7 @@ export class TaskDetailsPanel {
     private flushDetails: () => Promise<void> = async () => { };
     private detailMenu: DetailPanelMenu | null = null;
     private detailMenuAnchor: HTMLElement | null = null;
+    private projectPickerMenu: ProjectPickerMenu | null = null;
 
     constructor(options: TaskDetailsPanelOptions) {
         this.options = options;
@@ -798,23 +784,18 @@ export class TaskDetailsPanel {
     private openPriorityMenu(anchor: HTMLElement) {
         const plugin = this.plugin;
         const current = this.task.priority || 0;
-        const options = [
-            { value: 5, label: plugin.t("taskView.priorityMenuHigh") },
-            { value: 3, label: plugin.t("taskView.priorityMenuMedium") },
-            { value: 1, label: plugin.t("taskView.priorityMenuLow") },
-            { value: 0, label: plugin.t("taskView.priorityNone") }
-        ] as Array<{ value: number; label: string }>;
         const apply = async (value: number) => {
             applyPriorityButtonState(plugin, anchor, value);
             await this.options.onPriorityChange?.(this.task, value);
         };
-        this.showPanelMenu(anchor, options.map(option => {
-            const kind = priorityClassName(option.value);
+        this.showPanelMenu(anchor, TASK_PRIORITY_MENU_OPTIONS.map(option => {
+            const kind = getTaskPriorityKind(option.value);
+            const label = plugin.t(option.labelKey);
             return {
-                label: option.label,
+                label,
                 icon: "flag",
                 iconClass: `dida-priority-menu-icon-${kind}`,
-                nativeTitle: buildPriorityMenuTitle(option.label, kind),
+                nativeTitle: buildPriorityMenuTitle(label, option.value),
                 checked: current === option.value,
                 onClick: () => apply(option.value)
             };
@@ -823,37 +804,38 @@ export class TaskDetailsPanel {
 
     private openProjectSwitchMenu(anchor: HTMLElement) {
         const plugin = this.plugin;
-        const currentProjectId = this.task.projectId || "";
-        const rawEntries = [
-            { id: "inbox", name: plugin.getProjectDisplayName(INBOX_PROJECT_NAME) },
-            ...plugin.getProjectCatalog()
-                .filter(project => !project.isArchived && !!project.id)
-                .map(project => ({ id: project.id, name: plugin.getProjectDisplayName(project.name) }))
-        ];
-        const seen = new Set<string>();
-        const entries: Array<{ id: string; name: string; isCurrent: boolean }> = [];
-        rawEntries.forEach(entry => {
-            if (seen.has(entry.id)) return;
-            seen.add(entry.id);
-            const isCurrent = entry.id === currentProjectId || (entry.id === "inbox" && currentProjectId.includes("inbox"));
-            entries.push({ ...entry, isCurrent });
-        });
-        const selectProject = async (entry: { id: string; name: string; isCurrent: boolean }) => {
-            if (entry.isCurrent) return;
-            try {
-                const pending = plugin.moveTaskToProject(this.task, entry.id);
-                this.options.onProjectChanged?.();
-                await pending;
-                new Notice(plugin.t("taskView.taskMovedTo", { name: entry.name }));
-            } catch (error: any) {
-                new Notice(error?.message || plugin.t("taskView.subtaskSetFailed"));
+        if (this.projectPickerMenu) {
+            this.projectPickerMenu.close();
+            this.projectPickerMenu = null;
+            return;
+        }
+        const info = plugin.resolveTaskProjectInfo(this.task);
+        const currentProjectId = info.id === "inbox" ? "inbox" : (this.task.projectId || "inbox");
+        const projects = plugin.getAvailableProjectConfigs()
+            .filter((project) => !project.isArchived && !!project.id)
+            .map((project) => ({ id: project.id || "inbox", name: project.name }));
+        const menu = new ProjectPickerMenu({
+            plugin,
+            anchor,
+            projects,
+            currentProjectId,
+            onSelect: async (entry) => {
+                if (entry.id === currentProjectId) return;
+                try {
+                    const pending = plugin.moveTaskToProject(this.task, entry.id);
+                    this.options.onProjectChanged?.();
+                    await pending;
+                    new Notice(plugin.t("taskView.taskMovedTo", { name: plugin.getProjectDisplayName(entry.name) }));
+                } catch (error: any) {
+                    new Notice(error?.message || plugin.t("taskView.subtaskSetFailed"));
+                }
+            },
+            onClose: () => {
+                if (this.projectPickerMenu === menu) this.projectPickerMenu = null;
             }
-        };
-        this.showPanelMenu(anchor, entries.map(entry => ({
-            label: entry.name,
-            checked: entry.isCurrent,
-            onClick: () => selectProject(entry)
-        })));
+        });
+        this.projectPickerMenu = menu;
+        menu.open();
     }
 }
 
