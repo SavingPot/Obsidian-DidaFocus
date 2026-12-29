@@ -5,8 +5,10 @@ import type { TaskReminder } from "../taskReminders";
 import { showReminderPopup } from "../reminderPopup";
 import { playReminderSound } from "../reminderSound";
 
-/** 扫描间隔：提醒时间精度到分钟，30 秒一轮足够，且开销很小。 */
+/** 兜底扫描间隔：精确提醒由 scheduleTimer 到点触发，这里只负责补漏。 */
 const REMINDER_TICK_MS = 30 * 1000;
+/** 单次 setTimeout 的上限，超长等待分段调度，避免超过平台定时器上限。 */
+const REMINDER_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 /** 启动 / 休眠唤醒后只补发最近 5 分钟内的提醒，避免打开 Obsidian 时被旧提醒刷屏。 */
 const REMINDER_CATCH_UP_MS = 5 * 60 * 1000;
 /** 已触发记录的保留时长：超过后清理，防止 data.json 无限增长。 */
@@ -51,6 +53,8 @@ export class ReminderNotifier {
     private plugin: DidaFocusPlugin;
     private timer: number | null = null;
     private startTimer: number | null = null;
+    private scheduleTimer: number | null = null;
+    private started = false;
     private ticking = false;
     /** 持有系统通知引用，避免对象被 GC 后通知提前消失。 */
     private systemNotifications: Set<Notification> = new Set();
@@ -60,19 +64,22 @@ export class ReminderNotifier {
     }
 
     start(): void {
-        if (this.timer !== null) return;
+        if (this.started) return;
         if (typeof window === "undefined") return;
+        this.started = true;
         // 启动后稍等片刻再首轮扫描，避免插件加载时与同步抢资源、也避免加载即弹窗。
         this.startTimer = window.setTimeout(() => {
             this.startTimer = null;
-            void this.tick();
+            void this.tick().finally(() => this.reschedule());
         }, 3000);
         this.timer = window.setInterval(() => {
-            void this.tick();
+            void this.tick().finally(() => this.reschedule());
         }, REMINDER_TICK_MS);
+        this.reschedule();
     }
 
     stop(): void {
+        this.started = false;
         if (this.startTimer !== null) {
             window.clearTimeout(this.startTimer);
             this.startTimer = null;
@@ -81,12 +88,56 @@ export class ReminderNotifier {
             window.clearInterval(this.timer);
             this.timer = null;
         }
+        if (this.scheduleTimer !== null) {
+            window.clearTimeout(this.scheduleTimer);
+            this.scheduleTimer = null;
+        }
         for (const notification of this.systemNotifications) {
             try {
                 notification.close();
             } catch (e) { }
         }
         this.systemNotifications.clear();
+    }
+
+    /** 计算下一条尚未触发的提醒时间（毫秒时间戳）；没有则返回 null。 */
+    getNextReminderFireTime(now: Date = new Date()): number | null {
+        if (!this.plugin.settings?.enableObsidianReminders) return null;
+        const nowMs = now.getTime();
+        const fired = this.plugin.settings.firedReminderKeys || {};
+        let earliest: number | null = null;
+        for (const task of this.plugin.settings.tasks || []) {
+            if (this.shouldSkipTask(task)) continue;
+            const baseValue = task.dueDate || task.startDate;
+            if (!baseValue) continue;
+            const baseMs = new Date(baseValue).getTime();
+            if (!Number.isFinite(baseMs)) continue;
+            for (const reminder of normalizeTaskReminders(task.reminders)) {
+                const fireAt = getTaskReminderFireTime(task, reminder);
+                if (fireAt === null || fireAt <= nowMs) continue;
+                const key = `${task.id}:${baseMs}:${reminder.trigger}`;
+                if (fired[key] !== undefined) continue;
+                if (earliest === null || fireAt < earliest) earliest = fireAt;
+            }
+        }
+        return earliest;
+    }
+
+    /** 按最早的下一条提醒重新安排精确触发定时器（任务/提醒保存后也会调用）。 */
+    reschedule(now: Date = new Date()): void {
+        if (!this.started || typeof window === "undefined") return;
+        if (this.scheduleTimer !== null) {
+            window.clearTimeout(this.scheduleTimer);
+            this.scheduleTimer = null;
+        }
+        const nowMs = now.getTime();
+        const nextAt = this.getNextReminderFireTime(now);
+        if (nextAt === null) return;
+        const delay = Math.max(0, Math.min(nextAt - nowMs, REMINDER_MAX_TIMEOUT_MS));
+        this.scheduleTimer = window.setTimeout(() => {
+            this.scheduleTimer = null;
+            void this.tick().finally(() => this.reschedule());
+        }, delay);
     }
 
     /** 扫描到期的提醒并弹提醒卡片；可被测试直接调用。 */

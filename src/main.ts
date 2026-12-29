@@ -766,6 +766,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.sanitizeChildTaskCollapsedStates();
         this.syncTaskStore();
         await this.saveData(this.settings);
+        this.reminderNotifier?.reschedule();
     }
 
     /** 把当前任务数组同步进 TaskStore，只向订阅者发布发生变化的键。 */

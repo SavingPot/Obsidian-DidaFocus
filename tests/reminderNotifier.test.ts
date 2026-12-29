@@ -104,6 +104,33 @@ async function main(): Promise<void> {
     await new ReminderNotifier(oldPlugin as any).tick(new Date(dueMs + 10 * 60 * 1000));
     assert.equal(firedCount(oldPlugin), 0, "超过 5 分钟补发窗口的旧提醒不触发");
 
+    // ── 精确调度：下一条提醒按 fireAt 精确计算等待时长，不再等 30 秒轮询 ─────
+    {
+        const timeoutDelays: number[] = [];
+        let nextTimerId = 1;
+        (globalThis as any).window = {
+            setTimeout: (_fn: () => void, ms?: number) => {
+                timeoutDelays.push(Number(ms) || 0);
+                return nextTimerId++;
+            },
+            clearTimeout: () => { },
+            setInterval: () => nextTimerId++,
+            clearInterval: () => { }
+        };
+        const nowMs = Date.now();
+        const nextDue = new Date(nowMs + 60 * 1000).toISOString();
+        const nextTask = { id: "t-next", title: "准点", status: 0, dueDate: nextDue, reminders: [{ id: "r", trigger: "TRIGGER:PT0S" }] };
+        const nextPlugin = buildPlugin([nextTask]);
+        const nextNotifier = new ReminderNotifier(nextPlugin as any);
+        assert.equal(nextNotifier.getNextReminderFireTime(new Date(nowMs)), new Date(nextDue).getTime());
+        nextNotifier.start();
+        assert.ok(timeoutDelays.some((delay) => delay > 50 * 1000 && delay <= 61 * 1000), "会按精确到期时间安排定时器");
+        nextPlugin.settings.firedReminderKeys[`t-next:${new Date(nextDue).getTime()}:TRIGGER:PT0S`] = nowMs;
+        assert.equal(nextNotifier.getNextReminderFireTime(new Date(nowMs)), null, "已触发过的提醒不再安排下一次");
+        nextNotifier.stop();
+        delete (globalThis as any).window;
+    }
+
     // ── 多条提醒各自到点触发，超窗口的不补 ─────────────────────────────────
     const multi = {
         id: "t6",
