@@ -18,6 +18,7 @@ import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
 import { collectLinkedTasksFromContent, LocalDeletionTracker } from './sync/LocalDeletionTracker';
 import { DIDAFOCUS_SKILL_DOC } from './skills/didafocus-skill-doc';
 import { AddTaskModal } from './modals/AddTaskModal';
+import { openAddTaskModal } from './modals/addTaskModalHost';
 import { CompletedTasksModal } from './modals/CompletedTasksModal';
 import { ProjectCreateModal } from './modals/ProjectCreateModal';
 import { ProjectDeleteConfirmModal } from './modals/ProjectDeleteConfirmModal';
@@ -359,14 +360,14 @@ export default class DidaFocusPlugin extends Plugin {
         this.reminderNotifier = new ReminderNotifier(this);
         this.reminderNotifier.start();
         this.taskNoteSyncManager = new TaskNoteSyncManager(this.app, this);
-        this.registerEditorExtension(createNativeTaskActionExtension(lineNumber => {
+        this.registerEditorExtension(createNativeTaskActionExtension((lineNumber, event) => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
             const editor = view?.editor;
             if (!editor) return;
             const line = editor.getLine(lineNumber);
             const cursor = { line: lineNumber, ch: line.length };
             editor.setCursor(cursor);
-            this.showTaskActionMenu(editor, cursor);
+            this.showTaskActionMenu(editor, cursor, event ? { x: event.clientX, y: event.clientY } : undefined);
         }, () => this.settings.enableNativeTaskSync, (key, params) => this.t(key, params), lineNumber => {
             const view = this.app.workspace.getActiveViewOfType(MarkdownView);
             const editor = view?.editor;
@@ -766,6 +767,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.sanitizeChildTaskCollapsedStates();
         this.syncTaskStore();
         await this.saveData(this.settings);
+        this.reminderNotifier?.reschedule();
     }
 
     /** 把当前任务数组同步进 TaskStore，只向订阅者发布发生变化的键。 */
@@ -3237,6 +3239,30 @@ export default class DidaFocusPlugin extends Plugin {
         }
     }
 
+    openSubtaskCreator(parentTask: DidaTask, options: { triggerElement?: HTMLElement | null; refresh?: () => void } = {}): void {
+        if (!parentTask) return;
+        const projectId = parentTask.projectId || "inbox";
+        const projectName = parentTask.projectName || this.getProjectDisplayName(INBOX_PROJECT_NAME);
+        const doc = options.triggerElement?.ownerDocument || document;
+        openAddTaskModal({
+            app: this.app,
+            plugin: this,
+            containerEl: doc.body,
+            t: (key, params) => this.t(key, params),
+            refresh: options.refresh || (() => this.refreshTaskView()),
+            projectName,
+            projectId,
+            target: options.triggerElement || null,
+            defaultDate: new Date(),
+            heading: this.t("taskContextMenu.addSubtask"),
+            onCreated: async (created) => {
+                await this.reparentTask(created, parentTask);
+                this.refreshTaskView();
+                this.refreshMarkdownTaskDisplay();
+            }
+        });
+    }
+
     async syncTaskToDidaListInBackground(task: DidaTask) {
         if (task.didaId) {
             await this.syncManager.queueOperation(task, task.status === 2 ? "complete" : "upsert");
@@ -3473,8 +3499,17 @@ export default class DidaFocusPlugin extends Plugin {
                 return;
             }
             const projects = this.getAvailableProjectConfigs().map(entry => ({ id: entry.id, name: entry.name }));
-            new AddTaskModal(this.app, async (title, project, schedule) => {
-                await this.addTask(title, project.name, project.id, true, null, schedule);
+            new AddTaskModal(this.app, async (title, project, schedule, extras) => {
+                await this.addTask(
+                    title,
+                    project.name,
+                    project.id,
+                    true,
+                    null,
+                    schedule,
+                    extras?.priority || 0,
+                    extras?.tags || []
+                );
             }, {
                 plugin: this,
                 projects,
@@ -3762,14 +3797,32 @@ export default class DidaFocusPlugin extends Plugin {
         if (!task) return;
         const archive = options.archive !== false;
         const deleteRemote = options.deleteRemote !== false;
-        if (archive) this.archiveDeletedTask(task, "local");
-        this.settings.tasks.splice(index, 1);
+        // 删除父任务时连同整棵子树一起删除（与滴答父子任务语义一致）。
+        const descendants = this.collectTaskDescendants(task);
+        const targets = [task, ...descendants];
+        if (archive) {
+            for (const target of targets) this.archiveDeletedTask(target, "local");
+        }
+        this.settings.tasks = this.settings.tasks.filter(candidate => !targets.includes(candidate));
         this.refreshTaskView();
         await this.saveSettings();
-        await this.removeNativeTaskProjection(task);
+        for (const target of targets) {
+            await this.removeNativeTaskProjection(target);
+        }
 
-        if (deleteRemote && this.settings.accessToken && task.didaId) {
-            this.deleteTaskInDidaList(task).catch(console.error);
+        if (deleteRemote && this.settings.accessToken) {
+            // 先删叶子、再删父任务，避免父任务级联删除导致子任务请求 404；
+            // 远端删除继续走后台，不阻塞本地界面。
+            void (async () => {
+                for (const target of [...descendants].reverse().concat(task)) {
+                    if (!target.didaId) continue;
+                    try {
+                        await this.deleteTaskInDidaList(target);
+                    } catch (error) {
+                        console.error(error);
+                    }
+                }
+            })();
         }
     }
 
@@ -4508,7 +4561,7 @@ export default class DidaFocusPlugin extends Plugin {
         editor.setCursor({ line: cursor.line, ch: fullTaskLine.length });
     }
 
-    showTaskActionMenu(editor: Editor, cursor: EditorPosition) {
+    showTaskActionMenu(editor: Editor, cursor: EditorPosition, anchorPoint?: { x: number; y: number }) {
         try {
             if (!this.settings.enableNativeTaskSync) return;
             if (this.currentTaskActionMenu && this.currentTaskActionMenu.isOpen && this.currentTaskActionMenu.isSamePosition(editor, cursor)) {
@@ -4521,7 +4574,7 @@ export default class DidaFocusPlugin extends Plugin {
             }
             const menu = new TaskActionMenu(this.app, this, editor, cursor, (action, data) => {
                 this.handleTaskAction(editor, cursor, action, data);
-            });
+            }, anchorPoint);
             this.currentTaskActionMenu = menu;
             menu.open();
         } catch (e) { }
@@ -4577,6 +4630,12 @@ export default class DidaFocusPlugin extends Plugin {
             } else if (action === "locate") {
                 const parsed = parseTaskLine(line);
                 if (parsed?.didaId) this.openTaskDetails(parsed.didaId);
+            } else if (action === "addSubtask") {
+                const parsed = parseLinkedTaskLine(line);
+                if (parsed?.didaId) {
+                    const parentTask = this.settings.tasks.find(t => t.didaId === parsed.didaId);
+                    if (parentTask) this.openSubtaskCreator(parentTask);
+                }
             } else if (action === "selectTask") {
                 if (data && data.task) {
                     this.linkTaskToLine(editor, cursor, data.task);

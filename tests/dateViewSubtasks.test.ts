@@ -116,6 +116,50 @@ async function run() {
         taskView.searchQuery = "";
         taskView.dateFilter = null;
         assert.equal((taskView as any).hasActiveTaskFilter(), false);
+
+        // 搜索筛选态：只匹配父任务时默认收起；点击展开后能看到被筛选掉的子任务；显式折叠再次隐藏。
+        taskView.searchQuery = "父任务";
+        const searchParent: any = { id: "search-parent", didaId: "search-parent", title: "父任务", status: 0, projectId: "p1", projectName: "项目" };
+        const searchChild: any = { id: "search-child", didaId: "search-child", title: "另一个标题", status: 0, parentId: "search-parent", projectId: "p1", projectName: "项目" };
+        const onlyParentRenderable = new Set(["search-parent"]);
+        let childState = (taskView as any).resolveListTaskChildrenState(
+            "search-parent",
+            [searchChild],
+            onlyParentRenderable,
+            onlyParentRenderable,
+            {}
+        );
+        assert.equal(childState.expanded, false);
+        assert.equal(childState.collapsed, true);
+        childState = (taskView as any).resolveListTaskChildrenState(
+            "search-parent",
+            [searchChild],
+            onlyParentRenderable,
+            onlyParentRenderable,
+            { "search-parent": false }
+        );
+        assert.equal(childState.expanded, true);
+        assert.deepEqual(childState.visibleChildren.map((task: any) => task.id), ["search-child"]);
+        childState = (taskView as any).resolveListTaskChildrenState(
+            "search-parent",
+            [searchChild],
+            onlyParentRenderable,
+            onlyParentRenderable,
+            { "search-parent": true }
+        );
+        assert.equal(childState.expanded, false);
+        // 匹配链路包含子任务时默认展开匹配到的子任务。
+        const bothRenderable = new Set(["search-parent", "search-child"]);
+        childState = (taskView as any).resolveListTaskChildrenState(
+            "search-parent",
+            [searchChild],
+            bothRenderable,
+            bothRenderable,
+            {}
+        );
+        assert.equal(childState.expanded, true);
+        assert.deepEqual(childState.visibleChildren.map((task: any) => task.id), ["search-child"]);
+        taskView.searchQuery = "";
         taskView.dateFilter = "today";
         assert.equal((taskView as any).hasActiveTaskFilter(), true);
 

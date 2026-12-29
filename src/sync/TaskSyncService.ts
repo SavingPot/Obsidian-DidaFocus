@@ -1589,7 +1589,14 @@ export class TaskSyncService {
             const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl(`/project/${remoteProjectId}/task/${taskId}`), {
                 method: "DELETE"
             } as any);
-            if (!res.ok) throw new Error(this.plugin.t("error.deleteTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
+            if (!res.ok) {
+                // 404 表示任务在远端已经不存在（例如父任务级联删除子任务、或重复删除），按删除成功处理。
+                if (res.status === 404) {
+                    if (trackPending) await this.clearOperation(task);
+                    return;
+                }
+                throw new Error(this.plugin.t("error.deleteTaskFailed", { status: res.status }) + await this.describeErrorResponse(res));
+            }
             await this.clearOperation(task);
         } catch (e) {
             if (trackPending) await this.markOperationFailed(task, e);

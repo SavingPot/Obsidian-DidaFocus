@@ -302,6 +302,10 @@ export class InlineTaskBlockChild extends MarkdownRenderChild {
             onClick: (event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                if (this.contextMenu) {
+                    this.closeTaskMenu();
+                    return;
+                }
                 if (Date.now() < this.suppressRowClickUntil) return;
                 this.toggleTaskDetails(item, task);
             }

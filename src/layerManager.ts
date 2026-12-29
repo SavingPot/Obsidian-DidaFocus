@@ -21,6 +21,7 @@ import { acquireViewportSync, ensureFocusedElementVisible, ViewportChangeInfo } 
 /** DidaFocus 层 z-index 槽位（唯一来源）。 */
 export const LAYER_Z = {
     details: 900,
+    composer: 940,
     backdrop: 949,
     menu: 950,
     submenu: 951,
@@ -56,6 +57,7 @@ export const LAYER_TOP_Z_CSS_VAR = "--dida-layer-top-z";
 
 export type LayerKind =
     | "details"
+    | "composer"
     | "menu"
     | "submenu"
     | "backdrop"

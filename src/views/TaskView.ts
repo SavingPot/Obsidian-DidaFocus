@@ -393,18 +393,68 @@ export class TaskViewSurface extends Component {
         return false;
     }
 
-    private async toggleTaskChildrenCollapsed(task: DidaTask) {
+    /**
+     * 列表行内子任务展开状态：综合显式折叠状态与当前筛选态下的强制展开，
+     * 并决定实际要渲染哪些子项（筛选态下手动展开可查看被搜索条件过滤掉的子任务）。
+     */
+    private resolveListTaskChildrenState(
+        taskKey: string,
+        allChildren: DidaTask[],
+        renderableTaskKeys: Set<string> | null,
+        forceExpandedTaskKeys: Set<string> | null,
+        collapsedStates: Record<string, boolean>
+    ): { expanded: boolean; collapsed: boolean; visibleChildren: DidaTask[]; explicitExpanded: boolean } {
+        const hasExplicitState = Object.prototype.hasOwnProperty.call(collapsedStates, taskKey);
+        const explicitCollapsed = hasExplicitState && collapsedStates[taskKey] === true;
+        const explicitExpanded = hasExplicitState && collapsedStates[taskKey] !== true;
+        const renderableChildren = renderableTaskKeys
+            ? allChildren.filter((child) => {
+                const key = getDidaTaskTreeKey(child);
+                return !!key && renderableTaskKeys.has(key);
+            })
+            : allChildren;
+        if (allChildren.length === 0) {
+            return { expanded: false, collapsed: true, visibleChildren: [], explicitExpanded };
+        }
+        if (explicitCollapsed) {
+            return { expanded: false, collapsed: true, visibleChildren: [], explicitExpanded };
+        }
+        if (explicitExpanded) {
+            const visibleChildren = this.hasActiveTaskFilter() ? allChildren : renderableChildren;
+            return { expanded: true, collapsed: false, visibleChildren, explicitExpanded };
+        }
+        if (forceExpandedTaskKeys && taskKey && forceExpandedTaskKeys.has(taskKey) && renderableChildren.length > 0) {
+            return { expanded: true, collapsed: false, visibleChildren: renderableChildren, explicitExpanded };
+        }
+        return { expanded: false, collapsed: true, visibleChildren: [], explicitExpanded };
+    }
+
+    private async toggleTaskChildrenCollapsed(
+        task: DidaTask,
+        context?: { renderableTaskKeys: Set<string> | null; forceExpandedTaskKeys: Set<string> | null }
+    ) {
         const taskKey = getDidaTaskTreeKey(task);
         if (!taskKey) return;
         const childTasks = this.getTaskChildTasks(task);
         if (childTasks.length === 0) return;
         const states = this.plugin.settings.childTaskCollapsedStates || {};
-        const hasExplicitState = Object.prototype.hasOwnProperty.call(states, taskKey);
-        const collapsed = resolveDidaTaskCollapsedState(task, childTasks.length, states);
-        // 有筛选时列表会强制展开匹配项（即使没有显式状态）；此时按钮要基于「眼下看到的样子」取反，
-        // 否则第一次点击看起来毫无效果。
-        const forcedExpanded = !hasExplicitState && this.viewMode === "task" && this.hasActiveTaskFilter();
-        const visibleExpanded = !collapsed || forcedExpanded;
+        let visibleExpanded: boolean;
+        if (context) {
+            visibleExpanded = this.resolveListTaskChildrenState(
+                taskKey,
+                childTasks,
+                context.renderableTaskKeys,
+                context.forceExpandedTaskKeys,
+                states
+            ).expanded;
+        } else {
+            const hasExplicitState = Object.prototype.hasOwnProperty.call(states, taskKey);
+            const collapsed = resolveDidaTaskCollapsedState(task, childTasks.length, states);
+            // 有筛选时列表会强制展开匹配项（即使没有显式状态）；此时按钮要基于「眼下看到的样子」取反，
+            // 否则第一次点击看起来毫无效果。
+            const forcedExpanded = !hasExplicitState && this.viewMode === "task" && this.hasActiveTaskFilter();
+            visibleExpanded = !collapsed || forcedExpanded;
+        }
         this.plugin.settings.childTaskCollapsedStates = {
             ...states,
             [taskKey]: visibleExpanded
@@ -1428,21 +1478,15 @@ export class TaskViewSurface extends Component {
         taskKey: string,
         depth: number,
         scope: string,
-        children: DidaTask[],
-        matchedTaskKeys: Set<string> | null,
-        forceExpandedTaskKeys: Set<string> | null
+        allChildren: DidaTask[],
+        expanded: boolean,
+        matchedTaskKeys: Set<string> | null
     ): string {
         let projectColor = "";
         try {
             const info = this.plugin.resolveTaskProjectInfo(task);
             projectColor = this.plugin.getProjectColor(info.id, info.name) || "";
         } catch (e) { }
-        const collapsedStates = this.plugin.settings.childTaskCollapsedStates || {};
-        const collapsed = resolveDidaTaskCollapsedState(task, children.length, collapsedStates);
-        const explicitlyCollapsed = !!taskKey
-            && Object.prototype.hasOwnProperty.call(collapsedStates, taskKey)
-            && collapsedStates[taskKey] === true;
-        const expanded = !collapsed || (!explicitlyCollapsed && !!taskKey && !!forceExpandedTaskKeys?.has(taskKey));
         return JSON.stringify([
             buildTaskSignature(task),
             taskKey,
@@ -1451,7 +1495,8 @@ export class TaskViewSurface extends Component {
             matchedTaskKeys ? matchedTaskKeys.has(taskKey) : true,
             expanded,
             this.plugin.hasLinkedMarkdownFile(task.didaId),
-            children.map((child) => `${getDidaTaskTreeKey(child)}:${child.status === 2 ? 2 : 0}`).join("|"),
+            // 子任务列表始终用全部活动子项参与签名：筛选隐藏子项时，新增/删除/完成子任务仍会刷新行内计数。
+            allChildren.map((child) => `${getDidaTaskTreeKey(child)}:${child.status === 2 ? 2 : 0}`).join("|"),
             projectColor,
             this.plugin.settings.hideAllDayTimeRange === true,
             this.getLanguage()
@@ -1465,7 +1510,8 @@ export class TaskViewSurface extends Component {
         taskKey: string,
         depth: number,
         scope: string,
-        matchedTaskKeys: Set<string> | null
+        matchedTaskKeys: Set<string> | null,
+        childStateContext?: { renderableTaskKeys: Set<string> | null; forceExpandedTaskKeys: Set<string> | null }
     ): void {
         taskItem.className = "dida-task-item dida-task-tree-item";
         taskItem.empty();
@@ -1503,7 +1549,15 @@ export class TaskViewSurface extends Component {
                 this.selection.selectFromContextMenu(task);
                 this.openTaskContextMenu(task, taskItem, event);
             }, { signal });
-            taskItem.addEventListener("click", (event) => this.selection.handleTaskRowSelectionClick(event, task), { capture: true, signal });
+            taskItem.addEventListener("click", (event) => {
+                if (this.taskContextMenu && event.button === 0) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.closeTaskContextMenu();
+                    return;
+                }
+                this.selection.handleTaskRowSelectionClick(event, task);
+            }, { capture: true, signal });
             taskItem.addEventListener("dragstart", (e) => {
                 e.stopPropagation();
                 taskItem.classList.add("dragging");
@@ -1639,7 +1693,7 @@ export class TaskViewSurface extends Component {
         }
 
         this.updateTaskRowSubtaskCount(taskItem, task);
-        this.updateTaskRowChildCount(taskItem, task);
+        this.updateTaskRowChildCount(taskItem, task, childStateContext);
         this.renderTaskTagChips(taskItem, task);
 
         // 无日期的任务不显示日期按钮，避免每行右侧多出一个“点击设置开始时间”的图标
@@ -1705,14 +1759,18 @@ export class TaskViewSurface extends Component {
         const visit = (task: DidaTask, currentDepth: number, currentAncestors: Set<string>) => {
             const taskKey = getDidaTaskTreeKey(task);
             if (!taskKey) return;
-            if (renderableTaskKeys && !renderableTaskKeys.has(taskKey)) return;
             if (currentAncestors.has(taskKey)) return;
             const nextAncestors = new Set(currentAncestors);
             nextAncestors.add(taskKey);
-            const children = (childrenByParentId.get(taskKey) || []).filter((child) => {
-                const childKey = getDidaTaskTreeKey(child);
-                return !renderableTaskKeys || (!!childKey && renderableTaskKeys.has(childKey));
-            });
+            const allChildren = childrenByParentId.get(taskKey) || [];
+            const collapsedStates = this.plugin.settings.childTaskCollapsedStates || {};
+            const childState = this.resolveListTaskChildrenState(
+                taskKey,
+                allChildren,
+                renderableTaskKeys,
+                forceExpandedTaskKeys,
+                collapsedStates
+            );
             const composite = `row::${taskKey}`;
             let taskItem = existingRows.get(composite) || null;
             if (!taskItem) {
@@ -1724,24 +1782,22 @@ export class TaskViewSurface extends Component {
                 taskKey,
                 currentDepth,
                 scope,
-                children,
-                matchedTaskKeys,
-                forceExpandedTaskKeys
+                allChildren,
+                childState.expanded,
+                matchedTaskKeys
             );
             if (taskItem.getAttribute("data-render-signature") !== signature || !taskItem.classList.contains("dida-task-tree-item")) {
-                this.renderTaskRowRoot(taskItem, task, taskKey, currentDepth, scope, matchedTaskKeys);
+                this.renderTaskRowRoot(taskItem, task, taskKey, currentDepth, scope, matchedTaskKeys, {
+                    renderableTaskKeys,
+                    forceExpandedTaskKeys
+                });
                 taskItem.setAttribute("data-render-signature", signature);
             }
             entries.push({ key: taskKey, kind: "row", element: taskItem });
             this.selection.recordRenderedRowKey(taskKey);
 
-            const collapsedStates = this.plugin.settings.childTaskCollapsedStates || {};
-            const collapsed = resolveDidaTaskCollapsedState(task, children.length, collapsedStates);
-            const explicitlyCollapsed = Object.prototype.hasOwnProperty.call(collapsedStates, taskKey)
-                && collapsedStates[taskKey] === true;
-            const shouldExpandChildren = !collapsed || (!explicitlyCollapsed && !!forceExpandedTaskKeys?.has(taskKey));
-            if (!shouldExpandChildren) return;
-            for (const child of children) {
+            if (!childState.expanded) return;
+            for (const child of childState.visibleChildren) {
                 visit(child, currentDepth + 1, nextAncestors);
             }
         };
@@ -4284,6 +4340,12 @@ export class TaskViewSurface extends Component {
         if (!target) return;
         const item = target.closest<HTMLElement>(CALENDAR_TASK_SELECTABLE_SELECTOR);
         if (!item) return;
+        if (this.taskContextMenu && event.button === 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeTaskContextMenu();
+            return;
+        }
         const key = item.getAttribute("data-task-key") || "";
         if (!key) return;
         const task = this.buildTaskKeyMap().get(key);
@@ -7290,23 +7352,37 @@ export class TaskViewSurface extends Component {
         }
     }
 
-    updateTaskRowChildCount(taskItem: HTMLElement, task: any) {
+    updateTaskRowChildCount(
+        taskItem: HTMLElement,
+        task: any,
+        context?: { renderableTaskKeys: Set<string> | null; forceExpandedTaskKeys: Set<string> | null }
+    ) {
         const existing = taskItem.querySelector(".dida-child-task-count") as HTMLSpanElement | null;
-        const summary = getTaskChildSummary(task, this.plugin.settings.tasks || [], this.plugin.settings.childTaskCollapsedStates);
+        const collapsedStates = this.plugin.settings.childTaskCollapsedStates || {};
+        const summary = getTaskChildSummary(task, this.plugin.settings.tasks || [], collapsedStates);
         const childTasks = summary.children;
         if (childTasks.length > 0) {
             const completedChilds = summary.completed;
             const span = existing || document.createElement("span");
             span.className = "dida-child-task-count";
             span.addClass("dida-task-count-base", "dida-task-count-child");
-            const collapsed = summary.collapsed;
+            const taskKey = getDidaTaskTreeKey(task as DidaTask);
+            const collapsed = taskKey && context
+                ? this.resolveListTaskChildrenState(
+                    taskKey,
+                    childTasks,
+                    context.renderableTaskKeys,
+                    context.forceExpandedTaskKeys,
+                    collapsedStates
+                ).collapsed
+                : summary.collapsed;
             this.renderChildCountControl(span, completedChilds, childTasks.length, collapsed, true);
             span.setAttribute("aria-label", collapsed ? this.t("taskView.expandSubtasks") : this.t("taskView.collapseSubtasks"));
             span.onmousedown = (event) => event.stopPropagation();
             span.onclick = async (event) => {
                 event.stopPropagation();
                 event.preventDefault();
-                await this.toggleTaskChildrenCollapsed(task);
+                await this.toggleTaskChildrenCollapsed(task, context);
             };
             span.setAttribute("aria-expanded", collapsed ? "false" : "true");
             if (!existing) taskItem.querySelector(".dida-task-left-content")?.appendChild(span);

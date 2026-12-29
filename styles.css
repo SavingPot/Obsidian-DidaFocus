@@ -12553,6 +12553,45 @@ z-index 必须用 Obsidian 的层变量：--layer-menu(65) < --layer-tooltip(70)
 
 }
 
+/* ---- 新建任务详细输入框弹层（含黑色遮罩） ---- */
+.dida-task-composer-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--dida-popup-backdrop-color);
+    animation: dida-task-menu-backdrop-in 0.15s ease;
+}
+
+.dida-task-composer-dialog {
+    position: fixed;
+    width: min(440px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 14px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--dida-radius-xl);
+    background: var(--background-primary);
+    box-shadow: var(--dida-shadow-popover);
+}
+
+.dida-task-composer-heading {
+    margin: 0 0 10px;
+    color: var(--text-normal);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.dida-task-composer-dialog .dida-task-filter-bar {
+    display: block;
+    margin: 0;
+    padding: 0;
+    border-bottom: none;
+}
+
+.dida-task-composer-dialog .dida-task-list-search {
+    max-width: none;
+}
+
 /* ===== settings.css ===== */
 
 /* settings.css — 设置页与指南/OAuth/MCP 分区 */

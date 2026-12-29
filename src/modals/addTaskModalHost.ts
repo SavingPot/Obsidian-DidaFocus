@@ -26,8 +26,17 @@ export function openAddTaskModal(options: OpenAddTaskModalOptions): void {
     const projectName = options.projectName || INBOX_PROJECT_NAME;
     const projectId = options.projectId || "inbox";
     const projects = options.plugin.getAvailableProjectConfigs().map((project) => ({ id: project.id, name: project.name }));
-    new AddTaskModal(options.app, (title, project, schedule) => {
-        const pending = options.plugin.addTask(title, project.name, project.id, true, null, schedule);
+    new AddTaskModal(options.app, (title, project, schedule, extras) => {
+        const pending = options.plugin.addTask(
+            title,
+            project.name,
+            project.id,
+            true,
+            null,
+            schedule,
+            extras?.priority || 0,
+            extras?.tags || []
+        );
         // 先刷新宿主，保存与远端创建在后台继续（AGENTS.md §4 第 34 条）
         options.refresh();
         if (!options.onCreated) {
