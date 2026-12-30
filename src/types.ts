@@ -329,6 +329,7 @@ export const DUPLICATE_LOCAL_FILE_MARKER = "多个本地 Markdown";
 
 export interface DidaServiceConfig {
     label: string;
+    webUrl: string;
     developerUrl: string;
     authUrl: string;
     tokenUrl: string;
@@ -339,6 +340,7 @@ export interface DidaServiceConfig {
 export const DIDA_SERVICE_CONFIGS: Record<DidaServiceRegion, DidaServiceConfig> = {
     dida365: {
         label: "滴答清单（中国区）",
+        webUrl: "https://dida365.com/",
         developerUrl: "https://developer.dida365.com/manage",
         authUrl: "https://dida365.com/oauth/authorize",
         tokenUrl: "https://dida365.com/oauth/token",
@@ -347,6 +349,7 @@ export const DIDA_SERVICE_CONFIGS: Record<DidaServiceRegion, DidaServiceConfig> 
     },
     ticktick: {
         label: "TickTick（国际版）",
+        webUrl: "https://ticktick.com/",
         developerUrl: "https://developer.ticktick.com/manage",
         authUrl: "https://ticktick.com/oauth/authorize",
         tokenUrl: "https://ticktick.com/oauth/token",

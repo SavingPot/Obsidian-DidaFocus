@@ -30,6 +30,7 @@ const en = {
     "cmd.ribbonTimeline": "Dida agenda view",
     "cmd.ribbonQuadrant": "Dida four-quadrant view",
     "cmd.ribbonNotes": "Write tasks to note",
+    "cmd.ribbonWebApp": "Open Dida web app",
 
     // ------------------------------------------------------------ settings tabs
     "settings.tab.sync": "Sync",
@@ -1131,6 +1132,7 @@ const en = {
     "notice.configurePlugin": "Configure the Dida Focus plugin in settings first",
     "notice.timelineOffline": "You are offline, so the agenda view is unavailable",
     "notice.quadrantOffline": "You are offline, so the four-quadrant view is unavailable",
+    "notice.webViewerRecommended": "Web Viewer is not enabled. Opening in the external browser; enable it in Core plugins to open the page inside Obsidian",
     "notice.repeatCompleteSyncFailed": "The repeating task was marked complete locally, but syncing it to Dida365 failed. Please sync manually later.",
     "notice.repeatCompleteOffline": "The repeating task was marked complete locally. Dida365 is not connected, so the next occurrence was not created.",
     "notice.taskContentEmpty": "Task content cannot be empty",
@@ -1250,6 +1252,7 @@ const zh: Record<MessageKey, string> = {
     "cmd.ribbonTimeline": "滴答日程视图",
     "cmd.ribbonQuadrant": "滴答四象限视图",
     "cmd.ribbonNotes": "同步任务到笔记",
+    "cmd.ribbonWebApp": "打开滴答清单网页版",
 
     "settings.tab.sync": "同步",
     "settings.tab.views": "视图",
@@ -2317,6 +2320,7 @@ const zh: Record<MessageKey, string> = {
     "notice.configurePlugin": "请先在设置中配置Dida Focus插件",
     "notice.timelineOffline": "当前处于离线状态，日程视图不可用",
     "notice.quadrantOffline": "当前处于离线状态，四象限视图不可用",
+    "notice.webViewerRecommended": "Web Viewer 未启用，已改用外部浏览器打开；可在「核心插件」中开启 Web Viewer 以在 Obsidian 内打开网页",
     "notice.repeatCompleteSyncFailed": "重复任务已在本地标记完成，但同步到滴答清单失败，请稍后手动同步",
     "notice.repeatCompleteOffline": "重复任务已在本地标记完成；未连接滴答清单，未自动生成下一次任务",
     "notice.taskContentEmpty": "任务内容不能为空",

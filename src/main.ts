@@ -419,6 +419,9 @@ export default class DidaFocusPlugin extends Plugin {
         this.addRibbonIcon("list-plus", this.t("cmd.ribbonNotes"), () => {
             this.showTaskNoteSyncModal();
         });
+        this.addRibbonIcon("globe", this.t("cmd.ribbonWebApp"), () => {
+            this.openDidaWebApp();
+        });
 
         this.addCommand({
             id: 'open-dida-task-view',
@@ -3446,6 +3449,17 @@ export default class DidaFocusPlugin extends Plugin {
         this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE).forEach(leaf => {
             if (leaf.view instanceof TaskView) leaf.view.updateSyncButtonState();
         });
+    }
+
+    openDidaWebApp() {
+        const url = this.apiClient?.getServiceConfig()?.webUrl || "https://dida365.com/";
+        const webviewer = (this.app as any).internalPlugins?.getEnabledPluginById?.("webviewer");
+        if (webviewer && typeof webviewer.openUrl === "function") {
+            webviewer.openUrl(url, "tab", true);
+            return;
+        }
+        new Notice(this.t("notice.webViewerRecommended"));
+        window.open(url, Platform.isMobile ? "_blank" : "_external");
     }
 
     updateOptionalEntryVisibility() {
