@@ -487,6 +487,7 @@ export interface DidaFocusSettings {
     /** 任务列表打开时默认选中的日期筛选（"" = 不限） */
     defaultDateFilter?: "" | "today" | "tomorrow" | "next3days" | "next7days";
     timeBlockHourHeight: number;
+    timeBlockHourHeightTuned?: boolean;
     timeBlockStartHour: number;
     /** 较近日期的显示方式：周几，或距今天数（几天前/后） */
     relativeDateStyle?: "weekday" | "days";
@@ -608,7 +609,8 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     autoReminderOnRangeStart: false,
     autoReminderOnRangeEnd: false,
     firedReminderKeys: {},
-    timeBlockHourHeight: 80,
+    timeBlockHourHeight: 92,
+    timeBlockHourHeightTuned: false,
     timeBlockStartHour: 5,
     relativeDateStyle: "weekday",
     pomodoroSettings: {

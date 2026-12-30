@@ -325,7 +325,7 @@ export class UISettingsView extends AbstractSettingsView {
                 await this.plugin.saveSettings();
                 this.plugin.refreshTaskView();
             }));
-        new Setting(calendarSection).setName(t("settings.views.hourHeight.name")).setDesc(t("settings.views.hourHeight.desc")).addSlider(slider => slider.setLimits(50, 100, 5).setValue(this.plugin.settings.timeBlockHourHeight || 80).setDynamicTooltip().onChange(async value => {
+        new Setting(calendarSection).setName(t("settings.views.hourHeight.name")).setDesc(t("settings.views.hourHeight.desc")).addSlider(slider => slider.setLimits(50, 100, 1).setValue(this.plugin.settings.timeBlockHourHeight || 92).setDynamicTooltip().onChange(async value => {
             this.plugin.settings.timeBlockHourHeight = value;
             await this.plugin.saveSettings();
             document.documentElement.style.setProperty("--dida-hour-height", value + "px");

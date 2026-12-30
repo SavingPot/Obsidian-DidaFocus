@@ -915,7 +915,7 @@ color: var(--text-muted);
 /* 子任务相关样式 */
 /* 展开/收起子任务控件：模仿日期标签的浅色同色底 */
 .dida-child-task-count {
-    color: var(--dida-color-link) !important;
+    color: var(--dida-child-task-count-color, var(--dida-color-link)) !important;
     font-weight: 600;
     cursor: pointer;
     transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
@@ -926,12 +926,12 @@ color: var(--text-muted);
     min-height: 18px;
     padding: 1px var(--dida-space-6);
     border-radius: var(--dida-radius-sm);
-    background: color-mix(in srgb, var(--dida-color-link) 12%, transparent);
+    background: color-mix(in srgb, var(--dida-child-task-count-bg, var(--dida-color-link)) 12%, transparent);
 }
 
 .dida-child-task-count:hover {
-    color: var(--dida-color-link-hover) !important;
-    background: color-mix(in srgb, var(--dida-color-link) 18%, transparent);
+    color: var(--dida-child-task-count-hover, var(--dida-color-link-hover)) !important;
+    background: color-mix(in srgb, var(--dida-child-task-count-bg, var(--dida-color-link)) 18%, transparent);
 }
 
 .dida-child-task-count.is-collapsed {

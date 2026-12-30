@@ -313,7 +313,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.releaseViewportSync();
         this.viewportSyncRelease = acquireViewportSync(document, window);
         this.initializeChinaHolidays();
-        document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 80}px`);
+        document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 92}px`);
 
         // Browsers keep an AudioContext suspended until a user gesture; prime it
         // on any pointer/key input so the completion sound still plays even when
@@ -655,6 +655,12 @@ export default class DidaFocusPlugin extends Plugin {
         });
         if (this.settings.autoCleanCompletedTasks === undefined) this.settings.autoCleanCompletedTasks = false;
         if (this.settings.autoCleanInterval === undefined) this.settings.autoCleanInterval = 1;
+        if (!this.settings.timeBlockHourHeightTuned) {
+            if (this.settings.timeBlockHourHeight === 80) {
+                this.settings.timeBlockHourHeight = DEFAULT_SETTINGS.timeBlockHourHeight;
+            }
+            this.settings.timeBlockHourHeightTuned = true;
+        }
         if (this.settings.projectCollapsedStates === undefined) this.settings.projectCollapsedStates = {};
         if (!this.settings.childTaskCollapsedStates || typeof this.settings.childTaskCollapsedStates !== "object") {
             this.settings.childTaskCollapsedStates = {};

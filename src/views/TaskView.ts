@@ -4032,7 +4032,7 @@ export class TaskViewSurface extends Component {
             if (!column) return;
             const tasks = timedByDay.get(key) || [];
             this.updateTimeGridTaskBlocks(column, tasks, date, startHour, {
-                interactive: false,
+                interactive: true,
                 showChildToggle: false,
                 columnStyleOptions: WEEK_TIME_BLOCK_COLUMN_STYLE,
                 initialColumnCount: 1,
@@ -4561,7 +4561,7 @@ export class TaskViewSurface extends Component {
         item.style.cssText = "";
         item.setAttribute("data-task-id", task.id);
         this.bindTimeBlockContextMenu(item, task, signal);
-        item.setCssStyles({ backgroundColor: this.getTaskColor(task) });
+        this.applyTimeBlockPaintStyles(item, this.getTaskPaint(task));
         if (task.status === 2) item.addClass("is-completed");
         const depth = this.getTimeBlockDepth(task);
         if (depth > 0) {
@@ -5097,7 +5097,7 @@ export class TaskViewSurface extends Component {
             }
             if (draftCheckbox) applyTaskPriorityClass(draftCheckbox, draftPriority);
             if (tempTask) {
-                tempTask.setCssStyles({ backgroundColor: this.getTaskColor({ priority: draftPriority }) });
+                this.applyTimeBlockPaintStyles(tempTask, this.getTaskPaint({ priority: draftPriority }));
             }
         };
 
@@ -5164,10 +5164,8 @@ export class TaskViewSurface extends Component {
         const createDraftElement = () => {
             draftPriority = 0;
             tempTask = grid.createDiv("dida-time-block-task dida-time-block-temp");
-            tempTask.setCssStyles({
-                position: "absolute",
-                backgroundColor: this.getTaskColor({ priority: 0 })
-            });
+            tempTask.setCssStyles({ position: "absolute" });
+            this.applyTimeBlockPaintStyles(tempTask, this.getTaskPaint({ priority: 0 }));
             // Column positioning
             if (draftColumn === 0) {
                 tempTask.setCssStyles({ left: `${draftOffsetX}px`, width: `calc(50% - ${draftOffsetX / 2}px - 2.5px)` }); // Approx
@@ -5946,9 +5944,9 @@ export class TaskViewSurface extends Component {
         card.tabIndex = 0;
         card.setCssStyles({
             top: `${(start / 1440) * 100}%`,
-            height: `${((end - start) / 1440) * 100}%`,
-            backgroundColor: this.getTaskColor(anchorTask)
+            height: `${((end - start) / 1440) * 100}%`
         });
+        this.applyTimeBlockPaintStyles(card, this.getTaskPaint(anchorTask));
         this.applyTimeBlockColumnStyles(card, anchorTask, group.column, group.columnCount, columnStyleOptions);
 
         const countLabel = card.createDiv({ cls: "dida-time-block-task-time dida-time-block-overflow-count" });
@@ -6052,6 +6050,14 @@ export class TaskViewSurface extends Component {
         return this.getTaskPaint(task).background;
     }
 
+    /** 时间块 / 全天块 / 草稿块 / 聚合卡：浅色底与文字、暗色底与文字都写成 CSS 变量，由主题切换。 */
+    private applyTimeBlockPaintStyles(el: HTMLElement, paint: ReturnType<typeof getCalendarTaskPaint>): void {
+        el.style.setProperty("--dida-time-block-bg", paint.background);
+        el.style.setProperty("--dida-time-block-text", paint.text);
+        el.style.setProperty("--dida-time-block-dark-bg", paint.darkBackground);
+        el.style.setProperty("--dida-time-block-dark-text", paint.darkText);
+    }
+
     /** 聚合面板行内色条：与当前日历配色方式一致，优先用饱和原色而不是淡化底色。 */
     private getTaskColorBarColor(task: any): string {
         const mode = this.getCalendarColorMode();
@@ -6111,14 +6117,13 @@ export class TaskViewSurface extends Component {
             }
             block.setCssStyles({
                 top: topPct + "%",
-                height: heightPct + "%",
-                backgroundColor: this.getTaskColor(task)
+                ...(pointTimeTask ? {} : { height: heightPct + "%" })
             });
+            this.applyTimeBlockPaintStyles(block, this.getTaskPaint(task));
             this.applyTimeBlockColumnStyles(block, task, column, initialColumnCount, columnStyleOptions);
 
             const content = block.createDiv("dida-time-block-task-content");
             const cb = createTaskCheckbox(task, {
-                styles: { "margin-right": "8px", "flex-shrink": "0" },
                 onChange: async () => {
                     const idx = this.plugin.settings.tasks.findIndex(t => task.didaId === t.didaId);
                     if (idx !== -1) {
@@ -6128,9 +6133,17 @@ export class TaskViewSurface extends Component {
                 }
             });
             content.appendChild(cb);
+            if (pointTimeTask) block.classList.add("is-point-time");
+            const taskText = content.createDiv("dida-time-block-task-text");
+            const titleDiv = renderTaskTitleElement(taskText, task, {
+                tag: "div",
+                completedClass: "dida-time-block-task-title",
+                titleClass: "dida-time-block-task-title"
+            });
+            const metaRow = taskText.createDiv("dida-time-block-task-meta");
             const windowStart = getTimeGridRange(blockDate!, startHour).start.getTime();
             const labelOptions = this.getRelativeDayLabelOptions();
-            const timeLabel = content.createDiv("dida-time-block-task-time");
+            const timeLabel = metaRow.createDiv("dida-time-block-task-time");
             // 标签显示任务真实起止，不按网格窗口裁剪：日起始 05:00 时 04:15~05:50
             // 的块画在网格顶部（05:00 起），标签仍应是 04:15 - 05:50；跨天任务在开始
             // 时间前带日期（近日期用昨天/前天/周几等相对说法）。
@@ -6147,25 +6160,29 @@ export class TaskViewSurface extends Component {
                 }
             };
 
-            this.renderTimeBlockCheckItemsProgress(content, task, block);
+            this.renderTimeBlockCheckItemsProgress(metaRow, task, block);
             if (!columnStyleOptions || !Object.keys(columnStyleOptions).length) {
                 const linkedMarkdownBtn = this.createLinkedMarkdownButton(task);
-                if (linkedMarkdownBtn) content.appendChild(linkedMarkdownBtn);
+                if (linkedMarkdownBtn) metaRow.appendChild(linkedMarkdownBtn);
             }
-            const titleDiv = renderTaskTitleElement(block, task, {
-                tag: "div",
-                completedClass: "dida-time-block-task-title",
-                titleClass: "dida-time-block-task-title"
-            });
             const parentLabel = this.shouldShowTimeBlockParentLabel(task, blockDate) ? this.getTaskParentLabel(task) : "";
             if (parentLabel) {
-                block.createDiv({
+                taskText.createDiv({
                     cls: "dida-time-block-parent-label",
                     text: `↳ ${parentLabel}`
                 });
             }
             if (options.showChildToggle !== false) {
-                this.renderTimeBlockChildToggle(block, task, blockDate);
+                this.renderTimeBlockChildToggle(metaRow, task, blockDate);
+            }
+            const descText = typeof task.desc === "string"
+                ? task.desc.trim()
+                : (typeof task.content === "string" ? task.content.trim() : "");
+            if (!pointTimeTask && descText) {
+                taskText.createDiv({
+                    cls: "dida-time-block-task-desc",
+                    text: descText
+                });
             }
             titleDiv.setCssStyles({
                 outline: "none",
