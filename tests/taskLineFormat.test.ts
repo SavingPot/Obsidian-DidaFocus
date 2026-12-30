@@ -1,5 +1,5 @@
 import { strict as assert } from "assert";
-import { applyParsedLineToTask, areTaskTagsEqual, formatTaskLine, formatTaskLineFromTask, normalizeTaskTags, parseTaskLine } from "../src/taskLineFormat";
+import { applyParsedLineToTask, areTaskTagsEqual, formatTaskLine, formatTaskLineFromTask, makeLocalDateTime, normalizeTaskTags, parseTaskLine } from "../src/taskLineFormat";
 
 const didaId = "6a24462bc500bf31a90ce7dd";
 
@@ -267,6 +267,132 @@ const didaId = "6a24462bc500bf31a90ce7dd";
     assert.equal(normalizeTaskTags([" a ", "a", "", "b"]).join(","), "a,b");
     assert.equal(areTaskTagsEqual(["a", "b"], ["b", "a"]), true);
     assert.equal(areTaskTagsEqual(["a"], ["a", "b"]), false);
+}
+
+{
+    // 全天跨月跨年范围：生成 📅 YYYY-MM-DD → YYYY-MM-DD，往返不丢开始日
+    const task = {
+        id: "cross-year-allday",
+        title: "跨年全天",
+        status: 0,
+        didaId,
+        startDate: makeLocalDateTime("2026-12-30", 0, 0),
+        dueDate: makeLocalDateTime("2027-01-03", 0, 0),
+        isAllDay: true,
+        priority: 0,
+        tags: []
+    } as any;
+    const line = formatTaskLineFromTask(task);
+    assert.ok(line.includes("📅 2026-12-30 → 2027-01-03"), line);
+    assert.ok(!/\[\d{2}:\d{2}\s*-\s*\d{2}:\d{2}\]/.test(line), "全天任务不输出时间段");
+    assert.ok(line.includes(`didaId=${didaId}`), "Dida 链接格式不变");
+
+    const parsed = parseTaskLine(line)!;
+    assert.ok(parsed);
+    assert.equal(parsed.title, "跨年全天");
+    assert.equal(parsed.isAllDay, true);
+    assert.equal(parsed.didaId, didaId);
+    const start = new Date(parsed.startDate!);
+    const due = new Date(parsed.dueDate!);
+    assert.deepEqual([start.getFullYear(), start.getMonth() + 1, start.getDate(), start.getHours()], [2026, 12, 30, 0]);
+    assert.deepEqual([due.getFullYear(), due.getMonth() + 1, due.getDate(), due.getHours()], [2027, 1, 3, 0]);
+
+    // 改其他字段时范围保持不变
+    const checked = formatTaskLine(line, { checkbox: "x" });
+    assert.ok(checked.includes("📅 2026-12-30 → 2027-01-03"));
+    assert.ok(checked.startsWith("- [x] "));
+
+    // 跨日范围内只改 dueDate：保留开始日并更新结束日
+    const dueMoved = formatTaskLine(line, { dueDate: makeLocalDateTime("2027-01-05", 0, 0), isAllDay: true });
+    assert.ok(dueMoved.includes("📅 2026-12-30 → 2027-01-05"), dueMoved);
+    // 跨日范围改回同一天：恢复单日 📅
+    const collapsedToSingle = formatTaskLine(line, {
+        startDate: makeLocalDateTime("2026-12-30", 0, 0),
+        dueDate: makeLocalDateTime("2026-12-30", 0, 0),
+        isAllDay: true
+    });
+    assert.ok(collapsedToSingle.includes("📅 2026-12-30") && !collapsedToSingle.includes("→"), collapsedToSingle);
+}
+
+{
+    // 定时跨月跨年：保留 [HH:mm - HH:mm] 与起止各自自然日
+    const task = {
+        id: "cross-year-timed",
+        title: "跨年定时",
+        status: 0,
+        didaId,
+        startDate: makeLocalDateTime("2026-12-30", 20, 0),
+        dueDate: makeLocalDateTime("2027-01-02", 8, 30),
+        isAllDay: false,
+        priority: 0,
+        tags: []
+    } as any;
+    const line = formatTaskLineFromTask(task);
+    assert.ok(line.includes("[20:00 - 08:30]"), line);
+    assert.ok(line.includes("📅 2026-12-30 → 2027-01-02"), line);
+
+    const parsed = parseTaskLine(line)!;
+    assert.equal(parsed.title, "跨年定时");
+    assert.equal(parsed.isAllDay, false);
+    const start = new Date(parsed.startDate!);
+    const due = new Date(parsed.dueDate!);
+    assert.deepEqual([start.getFullYear(), start.getMonth() + 1, start.getDate(), start.getHours(), start.getMinutes()], [2026, 12, 30, 20, 0]);
+    assert.deepEqual([due.getFullYear(), due.getMonth() + 1, due.getDate(), due.getHours(), due.getMinutes()], [2027, 1, 2, 8, 30]);
+
+    // 再生成一次应保持完全一致（幂等）
+    const reformatted = formatTaskLineFromTask({ ...task, startDate: parsed.startDate, dueDate: parsed.dueDate, isAllDay: parsed.isAllDay });
+    assert.equal(reformatted, line);
+
+    // 手动写范围行也能解析开始日与结束日
+    const manual = parseTaskLine(`- [ ] 跨月定时 ${didaId ? `[🔗Dida](obsidian://dida-task?didaId=${didaId})` : ""} [23:10 - 01:20] 📅 2026-10-31 → 2026-11-02 🔴`)!;
+    assert.equal(manual.title, "跨月定时");
+    assert.equal(manual.priority, 5);
+    const mStart = new Date(manual.startDate!);
+    const mDue = new Date(manual.dueDate!);
+    assert.deepEqual([mStart.getMonth() + 1, mStart.getDate(), mStart.getHours(), mStart.getMinutes()], [10, 31, 23, 10]);
+    assert.deepEqual([mDue.getMonth() + 1, mDue.getDate(), mDue.getHours(), mDue.getMinutes()], [11, 2, 1, 20]);
+}
+
+{
+    // 同日任务输出完全保持原样；旧单日和 due-only 兼容
+    assert.equal(
+        formatTaskLine("- [ ] 单日定时", {
+            startDate: makeLocalDateTime("2026-12-30", 9, 0),
+            dueDate: makeLocalDateTime("2026-12-30", 10, 30),
+            isAllDay: false
+        }),
+        "- [ ] 单日定时 [09:00 - 10:30] 📅 2026-12-30 ⚪"
+    );
+    assert.equal(
+        formatTaskLine("- [ ] 单日全天", {
+            startDate: makeLocalDateTime("2026-12-30", 0, 0),
+            dueDate: makeLocalDateTime("2026-12-30", 0, 0),
+            isAllDay: true
+        }),
+        "- [ ] 单日全天 📅 2026-12-30 ⚪"
+    );
+    assert.equal(
+        formatTaskLine("- [ ] 只有截止", {
+            startDate: null,
+            dueDate: makeLocalDateTime("2026-12-30", 0, 0),
+            isAllDay: true
+        }),
+        "- [ ] 只有截止 📅 2026-12-30 ⚪"
+    );
+
+    // 单行只更新 dueDate（不传 startDate）时不把旧开始日拼成范围
+    const singleUpdated = formatTaskLine("- [ ] 旧单日 📅 2026-06-09", {
+        dueDate: makeLocalDateTime("2026-12-31", 0, 0),
+        isAllDay: true
+    });
+    assert.equal(singleUpdated, "- [ ] 旧单日 📅 2026-12-31 ⚪");
+    assert.equal(parseTaskLine(singleUpdated)?.startDate, parseTaskLine(singleUpdated)?.dueDate);
+
+    // 旧格式兼容：单日 📅 与裸日期
+    const legacyEmoji = parseTaskLine("- [ ] 旧 📅 2026-06-09")!;
+    assert.equal(legacyEmoji.dueDate, legacyEmoji.startDate);
+    const legacyBare = parseTaskLine("- [ ] 旧裸日期 2026-06-09")!;
+    assert.equal(legacyBare.dueDate, legacyBare.startDate);
 }
 
 console.log("taskLineFormat tests passed");

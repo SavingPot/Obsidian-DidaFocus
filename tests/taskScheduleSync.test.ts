@@ -137,4 +137,42 @@ assert.deepEqual(mergeOwnTaskScheduleResponse(localRange, ownChangedEcho), {
     dueDate: ownChangedEcho.dueDate
 });
 
+// 跨年全天范围 2026-12-30 ~ 2027-01-03（本地含结束日，共 5 天）：
+// 上行 dueDate = 2027-01-04（不含结束日），下行折回 2027-01-03。
+const crossYearLocal = {
+    startDate: new Date(2026, 11, 30, 0, 0, 0, 0),
+    dueDate: new Date(2027, 0, 3, 0, 0, 0, 0),
+    isAllDay: true,
+    timeZone: "Asia/Shanghai",
+    etag: "etag-cross-year"
+} as any;
+const crossYearPayload = applyTaskScheduleToPayload({}, crossYearLocal, "UTC");
+assert.equal(
+    new Date(String(crossYearPayload.startDate)).getTime(),
+    new Date(2026, 11, 30, 0, 0, 0, 0).getTime(),
+    "cross-year payload startDate stays 2026-12-30 local midnight"
+);
+assert.equal(
+    new Date(String(crossYearPayload.dueDate)).getTime(),
+    new Date(2027, 0, 4, 0, 0, 0, 0).getTime(),
+    "cross-year all-day payload dueDate is 2027-01-04 (exclusive end)"
+);
+
+const crossYearRemote = {
+    startDate: crossYearPayload.startDate,
+    dueDate: crossYearPayload.dueDate,
+    isAllDay: true,
+    etag: "etag-cross-year"
+};
+const crossYearMerged = mergeRemoteTaskSchedule(crossYearLocal, crossYearRemote);
+assert.equal(new Date(String(crossYearMerged.startDate)).getTime(), new Date(2026, 11, 30, 0, 0, 0, 0).getTime());
+assert.equal(
+    new Date(String(crossYearMerged.dueDate)).getTime(),
+    new Date(2027, 0, 3, 0, 0, 0, 0).getTime(),
+    "remote all-day due 2027-01-04 folds back to inclusive 2027-01-03"
+);
+
+const crossYearOwnEcho = mergeOwnTaskScheduleResponse(crossYearLocal, { ...crossYearRemote, etag: "etag-cross-year-new" });
+assert.equal(new Date(String(crossYearOwnEcho.dueDate)).getTime(), new Date(2027, 0, 3, 0, 0, 0, 0).getTime(), "own response echo also folds back to 01-03");
+
 console.log("task schedule sync tests passed");

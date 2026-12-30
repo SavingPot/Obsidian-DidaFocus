@@ -1464,10 +1464,11 @@ export class TaskSyncService {
     async updateTaskInDidaList(task: DidaTask, trackPending: boolean = true, clearOnSuccess: boolean = true, includeParent: boolean = true) {
         if (task.didaId) {
             if (trackPending) await this.queueOperation(task, "upsert");
-            let content = task.content || task.desc || "";
             const remoteParentId = await this.resolveRemoteParentId(task);
             // 滴答的更新接口要求 projectId 必须是非空字符串，收集箱任务也要带上
             const remoteProjectId = await this.resolveRemoteProjectId(task.projectId || "inbox");
+            // content 与其余载荷字段及 requestUpdatedAt 在同一同步快照读取，避免 await 期间编辑内容导致载荷与 requestUpdatedAt 不一致
+            let content = task.content || task.desc || "";
             const payload: any = {
                 id: task.didaId,
                 projectId: remoteProjectId,
@@ -1486,6 +1487,8 @@ export class TaskSyncService {
             payload.repeatFlag = repeatFlag;
             if (isStatutoryRepeatFlag(repeatFlag)) payload.repeatFrom = "2";
             if (task.status === 2) ensureTaskCompletedTime(task);
+            // 载荷字段已同步读取完毕、发请求前记录基准 updatedAt（可能为 undefined）。
+            const requestUpdatedAt = task.updatedAt;
             try {
                 const res = await this.plugin.apiClient.makeAuthenticatedRequest(this.plugin.apiClient.buildApiUrl("/task/" + task.didaId), {
                     method: "POST",
@@ -1497,20 +1500,24 @@ export class TaskSyncService {
                     throw new Error(this.plugin.t("error.updateTaskFailed", { status: res.status }) + this.formatErrorBody(errorBody));
                 }
                 const data = await this.readResponseJson<any>(res, {});
-                // 用响应里的 etag 合并，避免服务端把时间段折叠成单日期时抹掉本地范围。
-                const updatedSchedule = mergeOwnTaskScheduleResponse(task, data);
-                task.dueDate = updatedSchedule.dueDate;
-                task.startDate = updatedSchedule.startDate;
-                if (data.timeZone !== undefined) task.timeZone = data.timeZone;
-                if (data.modifiedTime !== undefined) task.modifiedTime = data.modifiedTime;
-                task.updatedAt = new Date().toISOString();
-                if (data.etag !== undefined) task.etag = data.etag;
-                if (data.priority !== undefined) task.priority = data.priority;
-                const updatedSortOrder = normalizeRemoteSortOrder(data.sortOrder);
-                if (updatedSortOrder !== undefined) task.sortOrder = updatedSortOrder;
-                if (task.status === 2) await this.completeTaskInDida(task);
+                // 请求期间若发生更新的本地编辑（updatedAt 确实不同；两者同为 undefined 不算），旧响应不能覆盖新日期/etag 或清掉待同步保护。
+                const hasNewerLocalEdit = task.updatedAt !== requestUpdatedAt;
+                if (!hasNewerLocalEdit) {
+                    // 用响应里的 etag 合并，避免服务端把时间段折叠成单日期时抹掉本地范围。
+                    const updatedSchedule = mergeOwnTaskScheduleResponse(task, data);
+                    task.dueDate = updatedSchedule.dueDate;
+                    task.startDate = updatedSchedule.startDate;
+                    if (data.timeZone !== undefined) task.timeZone = data.timeZone;
+                    if (data.modifiedTime !== undefined) task.modifiedTime = data.modifiedTime;
+                    task.updatedAt = new Date().toISOString();
+                    if (data.etag !== undefined) task.etag = data.etag;
+                    if (data.priority !== undefined) task.priority = data.priority;
+                    const updatedSortOrder = normalizeRemoteSortOrder(data.sortOrder);
+                    if (updatedSortOrder !== undefined) task.sortOrder = updatedSortOrder;
+                    if (task.status === 2) await this.completeTaskInDida(task);
+                }
                 await this.plugin.saveSettings();
-                if (clearOnSuccess) await this.clearOperation(task);
+                if (!hasNewerLocalEdit && clearOnSuccess) await this.clearOperation(task);
             } catch (e) {
                 if (trackPending) await this.markOperationFailed(task, e);
                 throw e;

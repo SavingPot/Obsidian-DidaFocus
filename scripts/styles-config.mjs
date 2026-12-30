@@ -12,7 +12,8 @@ export const STYLE_SOURCES = [
     "menus.css",
     "modals.css",
     "settings.css",
-    "markdown-task.css"
+    "markdown-task.css",
+    "project-timeline.css"
 ];
 
 export const STYLES_HEADER = `/*

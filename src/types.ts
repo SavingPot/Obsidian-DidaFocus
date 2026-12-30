@@ -461,6 +461,7 @@ export interface DidaFocusSettings {
     /** 移动端创建任务输入框样式 */
     taskComposerStyleMobile?: "compact" | "detailed";
     showTimelineEntry?: boolean;
+    showProjectTimelineEntry?: boolean;
     showPomodoroEntry?: boolean;
     hideAllDayTimeRange?: boolean;
     showQuickDateFilters?: boolean;
@@ -597,6 +598,7 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     taskComposerStyleDesktop: "compact",
     taskComposerStyleMobile: "detailed",
     showTimelineEntry: true,
+    showProjectTimelineEntry: true,
     showPomodoroEntry: true,
     showQuickDateFilters: true,
     includeOverdueInTodayFilter: true,

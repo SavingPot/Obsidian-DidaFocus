@@ -40,6 +40,12 @@ export class UISettingsView extends AbstractSettingsView {
             this.plugin.updateOptionalEntryVisibility();
             this.plugin.refreshTaskView();
         }));
+        new Setting(sidebarSection).setName(t("settings.views.showProjectTimeline.name")).setDesc(t("settings.views.showProjectTimeline.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.showProjectTimelineEntry !== false).onChange(async value => {
+            this.plugin.settings.showProjectTimelineEntry = value;
+            await this.plugin.saveSettings();
+            this.plugin.updateOptionalEntryVisibility();
+            this.plugin.refreshTaskView();
+        }));
         new Setting(sidebarSection).setName(t("settings.views.showPomodoro.name")).setDesc(t("settings.views.showPomodoro.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.showPomodoroEntry !== false).onChange(async value => {
             this.plugin.settings.showPomodoroEntry = value;
             await this.plugin.saveSettings();

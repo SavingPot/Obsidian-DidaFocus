@@ -1,7 +1,7 @@
 import { App, Notice } from "obsidian";
 import type DidaFocusPlugin from "../main";
 import type { MessageKey, MessageParams } from "../i18n";
-import { DidaTask, INBOX_PROJECT_NAME } from "../types";
+import { DidaTask, INBOX_PROJECT_NAME, TaskScheduleInput } from "../types";
 import { AddTaskModal } from "./AddTaskModal";
 
 /**
@@ -18,6 +18,8 @@ export interface OpenAddTaskModalOptions {
     projectId?: string;
     target?: HTMLElement | null;
     defaultDate?: Date | null;
+    /** 预选排期（优先于 defaultDate），供时间线拖选新建等场景使用。 */
+    defaultSchedule?: TaskScheduleInput | null;
     heading?: string;
     onCreated?: (task: DidaTask) => void | Promise<void>;
 }
@@ -56,6 +58,7 @@ export function openAddTaskModal(options: OpenAddTaskModalOptions): void {
         projects: projects.length > 0 ? projects : [{ id: projectId, name: projectName }],
         defaultProjectId: projectId,
         defaultDate: options.defaultDate,
+        defaultSchedule: options.defaultSchedule,
         triggerElement: options.target || null,
         scopeElement: options.containerEl,
         heading: options.heading

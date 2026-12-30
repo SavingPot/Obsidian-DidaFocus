@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
     defaultCalendarMode: "day",
     defaultShowCompletedInCalendar: false,
     showTimelineEntry: true,
+    showProjectTimelineEntry: true,
     showPomodoroEntry: true,
     hideAllDayTimeRange: false,
     timeBlockHourHeight: 92,
