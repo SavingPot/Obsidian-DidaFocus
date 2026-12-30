@@ -1,6 +1,6 @@
 import { Notice } from "obsidian";
 import DidaFocusPlugin from "../main";
-import { areTaskTagsEqual, formatTaskLine, normalizeTaskTags } from "../taskLineFormat";
+import { areTaskTagsEqual, normalizeTaskTags } from "../taskLineFormat";
 import { applyTaskScheduleToPayload, mergeOwnTaskScheduleResponse, mergeRemoteTaskSchedule, normalizeRemoteScheduleDates } from "../taskScheduleSync";
 import { serializeTaskRemindersForDida } from "../taskReminders";
 import { DIDA_TASK_STATUS_ABANDONED, DIDA_TASK_STATUS_COMPLETED, DIDA_TASK_STATUS_NORMAL, isTaskAbandoned } from "../taskStatus";
@@ -15,7 +15,6 @@ import { reconcileMissingRemoteTasks, RemoteTaskVerification, verifyMissingRemot
 import { isDefaultProjectColor, normalizeProjectColor } from "../projectColor";
 import { ColorFetchFailure, DidaTask, INBOX_PROJECT_NAME, PendingPlacementOperationPayload, PendingSyncOperation, PendingSyncOperationType, SyncFailureDetail, SyncResult, SyncRunState } from "../types";
 import { ensureTaskCompletedTime, isStatutoryRepeatFlag, normalizeRemoteCompletedTime, normalizeRemoteSortOrder } from "../utils";
-import { TASK_VIEW_TYPE, TaskView } from "../views/TaskView";
 
 const REVERSE_COMPLETION_MAX_VERIFY_PER_SYNC = 20;
 const REMOTE_PROJECT_LIST_CACHE_TTL = 60 * 1000;
@@ -49,6 +48,7 @@ export class TaskSyncService {
     /** 串行化 flush：并发调用方共用同一条队列，避免两轮 flush 同时处理同一个 outbox operation。 */
     private flushChain: Promise<PendingOperationsFlushResult> = Promise.resolve({ uploaded: 0, failed: [], failures: [] });
     private _remoteProjectListCache: Map<string, { at: number; ids: Set<string> | null }> = new Map();
+    private remoteStatusTransitions = new Map<string, number | null>();
 
     constructor(plugin: DidaFocusPlugin) {
         this.plugin = plugin;
@@ -727,6 +727,7 @@ export class TaskSyncService {
                 outcome === "success" ? this.plugin.t("status.syncDone") : outcome === "partial" ? this.plugin.t("status.partialFailure") : this.plugin.t("notice.syncFailedShort")
             );
             this.plugin.updateStatusBar(outcome === "success" ? this.plugin.t("status.connected") : outcome === "partial" ? this.plugin.t("status.partialFailure") : this.plugin.t("notice.syncFailedShort"));
+            if (outcome === "success") void this.plugin.taskNoteSyncManager?.refreshActiveBlocks();
             return result;
         } catch (error: any) {
             const message = error?.message || String(error);
@@ -784,6 +785,7 @@ export class TaskSyncService {
         }
         if (this.plugin.isReverseUpdating || (!lockHeld && this.isSyncing)) return { ...result, outcome: "skipped" };
         if (!lockHeld) this.isSyncing = true;
+        this.remoteStatusTransitions = new Map();
         const batchPlugin = this.plugin as any;
         batchPlugin.beginTaskStoreBatch?.();
         try {
@@ -1069,6 +1071,7 @@ export class TaskSyncService {
         if (mergedSchedule.startDate !== local.startDate) {
             local.startDate = mergedSchedule.startDate;
             changed = true;
+            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
         }
         if (remote.timeZone !== undefined && remote.timeZone !== local.timeZone) {
             local.timeZone = remote.timeZone;
@@ -1085,6 +1088,7 @@ export class TaskSyncService {
         if (remote.isAllDay !== undefined && remote.isAllDay !== local.isAllDay) {
             local.isAllDay = remote.isAllDay;
             changed = true;
+            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
         }
         if (remote.kind !== undefined && remote.kind !== local.kind) {
             local.kind = remote.kind;
@@ -1108,6 +1112,7 @@ export class TaskSyncService {
         if (remote.repeatFlag !== undefined && remote.repeatFlag !== local.repeatFlag) {
             local.repeatFlag = remote.repeatFlag;
             changed = true;
+            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
         }
         if (remote.priority !== undefined && remote.priority !== local.priority) {
             local.priority = remote.priority;
@@ -1132,6 +1137,9 @@ export class TaskSyncService {
             if (remote.status !== local.status) {
                 local.status = remote.status;
                 changed = true;
+                if (local.didaId && !this.plugin.isNoteSyncTaskLike(local)) {
+                    this.remoteStatusTransitions.set(local.didaId, local.status);
+                }
             }
             const remoteAbandoned = remote.status === DIDA_TASK_STATUS_ABANDONED;
             if (remoteAbandoned !== !!local.abandoned) {
@@ -1171,6 +1179,7 @@ export class TaskSyncService {
         }
         if (remote.projectName !== undefined && remote.projectName !== local.projectName) {
             local.projectName = remote.projectName;
+            if (local.didaId) this.projectionQueue.enqueueTask(local.didaId, local.linkPath, { refreshSchedule: true });
             changed = true;
         }
         if (remote.projectColor !== undefined && remote.projectColor !== local.projectColor) {
@@ -1231,7 +1240,9 @@ export class TaskSyncService {
                 result.failedScopes.push("completed-tasks");
             }
         }
-        const nativeCount = missingTaskVerificationSucceeded ? await this.markCompletedNativeTasksWithLinks(tasks) : 0;
+        const nativeCount = missingTaskVerificationSucceeded
+            ? await this.markCompletedNativeTasksWithLinks(tasks, this.remoteStatusTransitions)
+            : 0;
         result.cleanupPerformed = missingTaskVerificationSucceeded;
         if (updatedCount > 0 || clearedNotePendingCount > 0 || deletedCount > 0 || extraCount > 0 || nativeCount > 0) {
             this.plugin.refreshTaskView();
@@ -1303,51 +1314,16 @@ export class TaskSyncService {
         return count;
     }
 
-    async markCompletedNativeTasksWithLinks(tasks: any[]) {
+    async markCompletedNativeTasksWithLinks(tasks: any[], transitions = new Map<string, number | null>()) {
         if (!Array.isArray(tasks)) return 0;
         const remoteIds = new Set(tasks.map(t => t.id));
-        const noteSyncDidaIds = new Set(
-            this.plugin.settings.tasks
-                .filter((task) => this.plugin.isNoteSyncTaskLike(task))
-                .map((task) => task.didaId)
-                .filter((id): id is string => typeof id === "string" && id.length > 0)
-        );
-        let count = 0;
-        try {
-            for (const file of this.plugin.app.vault.getMarkdownFiles()) {
-                try {
-                    const content = await this.plugin.app.vault.read(file);
-                    const nativeTasks = this.plugin.nativeTaskSyncManager.detectNativeTasks(content, file.path).filter(t => {
-                        if (!t.hasLink || !t.didaId || remoteIds.has(t.didaId) || noteSyncDidaIds.has(t.didaId)) return false;
-                        const local = this.plugin.settings.tasks.find(task => task.didaId === t.didaId);
-                        return local?.remoteDeleted === true || local?.status === 2;
-                    });
-                    if (nativeTasks.length > 0) {
-                        const lines = content.split("\n");
-                        let fileChanged = false;
-                        for (const nativeTask of nativeTasks) {
-                            const lineNumber = nativeTask.lineNumber;
-                            if (lineNumber < lines.length) {
-                                const line = lines[lineNumber];
-                                const local = this.plugin.settings.tasks.find(task => task.didaId === nativeTask.didaId);
-                                const replaced = local?.remoteDeleted
-                                    ? formatTaskLine(line, { didaId: null, disconnected: true }, this.plugin.t("common.untitledTask"))
-                                    : formatTaskLine(line, { checkbox: "x" }, this.plugin.t("common.untitledTask"));
-                                if (replaced !== line) {
-                                    lines[lineNumber] = replaced;
-                                    count++;
-                                    fileChanged = true;
-                                }
-                            }
-                        }
-                        if (fileChanged) {
-                            const newContent = lines.join("\n");
-                            await this.plugin.app.vault.modify(file, newContent);
-                        }
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
+        const statuses = new Map<string, number | null>(transitions);
+        for (const task of this.plugin.settings.tasks) {
+            if (!task.didaId || remoteIds.has(task.didaId) || this.plugin.isNoteSyncTaskLike(task)) continue;
+            if (task.remoteDeleted) statuses.set(task.didaId, null);
+            else if (task.status === 2) statuses.set(task.didaId, 2);
+        }
+        const count = statuses.size ? await this.plugin.nativeTaskSyncManager.projectStatuses(statuses) : 0;
         const remoteDeletedTasks = this.plugin.settings.tasks.filter(task => task.remoteDeleted && task.didaId);
         const deletedIds = new Set(remoteDeletedTasks.map(task => task.didaId as string));
         if (deletedIds.size > 0) {
@@ -1705,6 +1681,7 @@ export class TaskSyncService {
             etag: task.etag || null,
             isAllDay: task.isAllDay || false,
             kind: task.kind || "TEXT",
+            tags: Array.isArray(task.tags) ? task.tags.slice() : [],
             reminders: task.reminders || [],
             repeatFlag: task.repeatFlag || null,
             priority: task.priority || 0,
@@ -1757,34 +1734,28 @@ export class TaskSyncService {
     }
 
     private async flushPendingProjections() {
-        for (const operation of [...this.projectionQueue.list()]) {
-            const task = this.plugin.settings.tasks.find(item => item.didaId === operation.remoteId);
-            if (!task) {
-                await this.projectionQueue.remove(operation);
-                continue;
-            }
-            try {
-                this.plugin.isReverseUpdating = true;
-                const payload = operation.payload || {};
-                for (const leaf of this.plugin.app.workspace.getLeavesOfType(TASK_VIEW_TYPE)) {
-                    if (!(leaf.view instanceof TaskView)) continue;
-                    if ("title" in payload && (leaf.view as any).updateNativeTaskTitle) {
-                        await Promise.resolve((leaf.view as any).updateNativeTaskTitle(task, payload.oldTitle, payload.title));
-                    }
-                    if (("dueDate" in payload || payload.refreshSchedule) && (leaf.view as any).updateNativeTaskDueDate) {
-                        await Promise.resolve((leaf.view as any).updateNativeTaskDueDate(task, payload.oldDue ?? task.dueDate, payload.dueDate ?? task.dueDate));
-                    }
-                }
-                if ("tags" in payload && typeof (this.plugin as any).updateNativeTaskTags === "function") {
-                    await Promise.resolve((this.plugin as any).updateNativeTaskTags(task));
-                }
-                await this.projectionQueue.remove(operation);
-            } catch (error) {
-                await this.projectionQueue.markFailed(operation, error);
-            } finally {
-                this.plugin.isReverseUpdating = false;
-            }
+        const pending = [...this.projectionQueue.list()];
+        if (!pending.length) return;
+        const tasks = new Map(this.plugin.settings.tasks.map(task => [task.didaId, task]));
+        const changes = pending.flatMap(({ remoteId, payload = {} }) => {
+            const task = tasks.get(remoteId);
+            return task ? [{
+                task,
+                title: "title" in payload,
+                schedule: "dueDate" in payload || !!payload.refreshSchedule,
+                tags: "tags" in payload || "oldTags" in payload
+            }] : [];
+        });
+        this.plugin.isReverseUpdating = true;
+        try {
+            if (changes.length) await this.plugin.nativeTaskSyncManager.projectTasks(changes as any, true);
+            this.projectionQueue.remove(pending);
+        } catch (error) {
+            this.projectionQueue.markFailed(pending, error);
+        } finally {
+            this.plugin.isReverseUpdating = false;
         }
+        await this.plugin.saveSettings();
     }
 
     // ==================== Reverse Completion Verification ====================

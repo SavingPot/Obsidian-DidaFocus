@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, Platform } from "obsidian";
+import { App, Editor, EditorPosition, Notice, Platform } from "obsidian";
 import { RRuleParser } from "../core/RRuleParser";
 import { nextMonday, startOfDay } from "../dateUtils";
 import DidaFocusPlugin from "../main";
@@ -9,6 +9,8 @@ import { formatTaskLine, normalizeTaskTags, parseTaskLine } from "../taskLineFor
 import { getVisibleViewport } from "../viewport";
 import { TaskMenuBase } from "./TaskMenuBase";
 import { TaskTagMenu, collectExistingTags } from "./TaskTagMenu";
+import type { CardTarget } from "../editor/CanvasTasks";
+import { replaceCardLine } from "../editor/CanvasTasks";
 
 type QuickDateKind = "today" | "tomorrow" | "dayAfterTomorrow" | "nextWeek" | "clear";
 
@@ -30,7 +32,8 @@ export class TaskActionMenu extends TaskMenuBase {
         editor: Editor,
         cursor: EditorPosition,
         onAction: (action: string, data?: any) => void,
-        anchorPoint?: { x: number; y: number }
+        anchorPoint?: { x: number; y: number },
+        private target?: CardTarget
     ) {
         super();
         this.app = app;
@@ -227,6 +230,17 @@ export class TaskActionMenu extends TaskMenuBase {
                 try { coords = editorAny.cursorCoords(true, "page"); } catch (t) { }
             }
             const rect = this.normalizeRectFromCoords(coords);
+            // Canvas editors can live inside a zoomed iframe.
+            const frame = this.getEditorElement()?.ownerDocument.defaultView?.frameElement;
+            if (rect && frame instanceof HTMLElement && frame.offsetWidth && frame.offsetHeight) {
+                const bounds = frame.getBoundingClientRect();
+                const x = bounds.width / frame.offsetWidth;
+                const y = bounds.height / frame.offsetHeight;
+                return {
+                    left: bounds.left + rect.left * x, right: bounds.left + rect.right * x,
+                    top: bounds.top + rect.top * y, bottom: bounds.top + rect.bottom * y
+                };
+            }
             if (rect) return rect;
         } catch (t) { }
 
@@ -293,6 +307,7 @@ export class TaskActionMenu extends TaskMenuBase {
 
     detectAndSyncChanges() {
         try {
+            if (this.target) return;
             if (this.plugin && this.plugin.settings && this.plugin.settings.enableNativeTaskSync && !this.plugin.isTaskActionInProgress && this.editor && this.cursor) {
                 const line = this.editor.getLine(this.cursor.line);
                 if (line) {
@@ -592,6 +607,8 @@ export class TaskActionMenu extends TaskMenuBase {
         const didaId = parsed.didaId;
         const editor = this.editor;
         const cursor = this.cursor;
+        const target = this.target;
+        let originalValue = target && editor ? editor.getValue() : undefined;
         const anchor = this.getDatePickerAnchor();
         const anchorRect = anchor?.getBoundingClientRect();
         const task = this.plugin.settings.tasks.find(t => t.didaId === didaId);
@@ -605,9 +622,21 @@ export class TaskActionMenu extends TaskMenuBase {
             liveTask.tags = normalizeTaskTags(tags);
             liveTask.updatedAt = new Date().toISOString();
             changed = true;
-            const currentLine = editor.getLine(cursor.line);
+            const currentLine = target ? (originalValue ? originalValue.split("\n")[cursor.line] : editor.getLine(cursor.line)) : editor.getLine(cursor.line);
             const nextLine = formatTaskLine(currentLine, { tags: liveTask.tags }, this.plugin.t("common.untitledTask"));
-            if (nextLine !== currentLine) editor.setLine(cursor.line, nextLine);
+            if (nextLine !== currentLine) {
+                if (target) {
+                    const written = await replaceCardLine(this.app, target, originalValue || editor.getValue(), cursor.line, nextLine).catch(() => false);
+                    if (!written) new Notice(this.plugin.t("nativeTask.unavailable"));
+                    else if (originalValue) {
+                        const lines = originalValue.split("\n");
+                        lines[cursor.line] = nextLine;
+                        originalValue = lines.join("\n");
+                    }
+                } else {
+                    editor.setLine(cursor.line, nextLine);
+                }
+            }
             this.plugin.refreshTaskView();
             await this.plugin.saveSettings();
         };

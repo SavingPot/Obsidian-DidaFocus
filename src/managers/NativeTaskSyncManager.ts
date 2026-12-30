@@ -1,5 +1,11 @@
-import DidaFocusPlugin from "../main";
-import { parseTaskLine } from "../taskLineFormat";
+import type { TFile } from "obsidian";
+import type DidaFocusPlugin from "../main";
+import { cardTexts, updateCards } from "../editor/CanvasTasks";
+import { formatLinkedTaskLine, formatTaskLine, normalizeTaskTags, parseLinkedTaskLine, parseTaskLine, TaskLineMetadata } from "../taskLineFormat";
+import { TaskLinkIndex } from "../sync/TaskLinkIndex";
+import type { DidaTask } from "../types";
+
+type LinkCounts = Map<string, { rows: NativeTask[]; checked: number }>;
 
 export interface NativeTask {
     id: string;
@@ -22,16 +28,256 @@ export interface NativeTask {
     hasTagsSection: boolean;
 }
 
+type ReferenceUpdates = ReadonlyMap<string, number | null | TaskLineMetadata>;
+
 export class NativeTaskSyncManager {
     plugin: DidaFocusPlugin;
     taskRegex: RegExp;
     isOnline: boolean;
+    private snapshots = new WeakMap<TFile, LinkCounts>();
+    readonly links: TaskLinkIndex;
+    private pending = new Map<string, number>();
+    private edits = new Map<string, { timer: number; patch: Partial<DidaTask> }>();
+    private writes: Promise<number> = Promise.resolve(0);
 
     constructor(plugin: DidaFocusPlugin) {
         this.plugin = plugin;
+        this.links = new TaskLinkIndex((plugin as any)?.app || ({} as any),
+            () => plugin?.settings?.taskNoteSyncTargetBlockHeader || "> [!todo]");
         this.taskRegex = /^(\s*)-\s*\[([ x])\]\s*(.+?)(\s*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([a-zA-Z0-9]+)\))?$/gm;
         this.isOnline = navigator.onLine;
         this.setupNetworkListeners();
+    }
+
+    dispose() {
+        for (const timer of this.pending.values()) window.clearTimeout(timer);
+        this.pending.clear();
+        for (const edit of this.edits.values()) window.clearTimeout(edit.timer);
+        this.edits.clear();
+    }
+
+    private linkedCounts(file: TFile, content: string) {
+        const counts: LinkCounts = new Map();
+        if (!content.includes("obsidian://dida-task?")) return counts;
+        const texts = file.extension === "canvas" ? cardTexts(content) : [content];
+        for (const row of texts.flatMap((text) => this.detectNativeTasks(text, file.path))) {
+            if (!row.didaId) continue;
+            const entry = counts.get(row.didaId) || { rows: [], checked: 0 };
+            entry.rows.push(row);
+            if (row.isCompleted) entry.checked++;
+            counts.set(row.didaId, entry);
+        }
+        return counts;
+    }
+
+    remember(file: TFile, content: string) {
+        this.snapshots.set(file, this.linkedCounts(file, content));
+    }
+
+    async seed(file: TFile) {
+        // file-open can arrive while the source editor still contains an empty document.
+        const before = this.snapshots.get(file);
+        const editor = file.extension === "md" ? this.plugin.taskNoteSyncManager?.editorFor?.(file) : undefined;
+        const content = editor?.getValue() || await this.plugin.app.vault.cachedRead(file);
+        if (before === this.snapshots.get(file)) this.remember(file, content);
+    }
+
+    // Only an actual checkbox transition is an edit. Pasting, moving or
+    // removing a reference must never toggle a task based on a stale copy.
+    observe(file: TFile, content: string, editorChange = false) {
+        const before = this.snapshots.get(file);
+        const after = this.linkedCounts(file, content);
+        this.snapshots.set(file, after);
+        if (!before || !this.plugin.settings.enableNativeTaskSync) return;
+        for (const [id, next] of after) {
+            const old = before.get(id);
+            if (!old || next.rows.length !== old.rows.length) continue;
+            if (editorChange) {
+                const changed = next.rows.filter((row, i) => row.originalLine !== old.rows[i].originalLine);
+                if (changed.length === 1) this.queueEdit(id, old.rows[next.rows.indexOf(changed[0])], changed[0]);
+            }
+            if (next.checked === old.checked) continue;
+            const status = next.checked > old.checked ? 2 : 0;
+            window.clearTimeout(this.pending.get(id));
+            this.pending.set(id, window.setTimeout(() => {
+                this.pending.delete(id);
+                if (this.plugin.settings.enableNativeTaskSync) {
+                    void this.plugin.applyLinkedStatus(id, status).catch((error) => console.warn("[DidaFocus] checkbox sync failed", error));
+                }
+            }, 300));
+        }
+    }
+
+    private queueEdit(id: string, old: NativeTask, next: NativeTask) {
+        const patch: Partial<DidaTask> = {};
+        if (old.title !== next.title) patch.title = next.title;
+        if (old.priority !== next.priority) patch.priority = next.priority;
+        if (old.startDate !== next.startDate || old.dueDate !== next.dueDate || old.isAllDay !== next.isAllDay) {
+            Object.assign(patch, { startDate: next.startDate, dueDate: next.dueDate, isAllDay: next.isAllDay });
+        }
+        if (old.repeatFlag !== next.repeatFlag) patch.repeatFlag = next.repeatFlag || "";
+        if (!Object.keys(patch).length) return;
+        const previous = this.edits.get(id);
+        window.clearTimeout(previous?.timer);
+        const merged = { ...previous?.patch, ...patch };
+        const timer = window.setTimeout(() => {
+            this.edits.delete(id);
+            const task = this.plugin.settings.tasks.find((item) => item.didaId === id);
+            if (task && this.plugin.settings.enableNativeTaskSync) {
+                void Promise.resolve(this.plugin.saveLinkedTask?.(task, merged))
+                    .catch((error) => console.warn("[DidaFocus] task edit failed", error));
+            }
+        }, 650);
+        this.edits.set(id, { timer, patch: merged });
+    }
+
+    projectStatuses(statuses: Map<string, number | null>) {
+        return this.project(statuses);
+    }
+
+    projectTask(task: DidaTask, title = true, schedule = true) {
+        return this.projectTasks([{ task, title, schedule }], false);
+    }
+
+    projectTasks(changes: { task: DidaTask; title: boolean; schedule: boolean; tags?: boolean }[], requireAll = true) {
+        const updates = new Map<string, TaskLineMetadata>();
+        for (const { task, title, schedule, tags } of changes) {
+            if (!task.didaId) continue;
+            const metadata: TaskLineMetadata = {};
+            if (title) metadata.title = (task.title || "").replace(/[\r\n]+/g, " ");
+            if (schedule) Object.assign(metadata, {
+                startDate: task.startDate || null,
+                dueDate: task.dueDate || null,
+                isAllDay: task.isAllDay,
+                priority: task.priority || 0,
+                repeatFlag: task.repeatFlag || null,
+                projectName: task.projectName
+            });
+            if (tags) metadata.tags = normalizeTaskTags(task.tags);
+            const previous = updates.get(task.didaId);
+            updates.set(task.didaId, previous ? { ...previous, ...metadata } : metadata);
+        }
+        return this.project(updates, requireAll);
+    }
+
+    projectTags(tasks: DidaTask[]) {
+        return this.projectTasks((tasks || []).map((task) => ({ task, title: false, schedule: false, tags: true })), false);
+    }
+
+    private project(updates: ReferenceUpdates, requireAll = false) {
+        if (!updates.size) return Promise.resolve(0);
+        const run = () => this.writeReferences(updates, requireAll);
+        this.writes = this.writes.then(run, run);
+        return this.writes;
+    }
+
+    unlink(id: string) {
+        return this.project(new Map([[id, { didaId: null }]]));
+    }
+
+    private transformReferences(content: string, file: TFile, updates: ReferenceUpdates) {
+        const lines = content.split(/\r?\n/);
+        const changes: Array<{ from: { line: number; ch: number }; to: { line: number; ch: number }; text: string }> = [];
+        let fence = "";
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const fenceMatch = line.match(/^\s*(?:>\s*)*(`{3,}|~{3,})/);
+            if (fence) {
+                if (fenceMatch?.[1].startsWith(fence) && !line.slice(fenceMatch[0].length).trim()) fence = "";
+                continue;
+            }
+            if (fenceMatch) {
+                fence = fenceMatch[1];
+                continue;
+            }
+            const taskParsed = parseTaskLine(line);
+            const linked = taskParsed?.didaId ? taskParsed : parseLinkedTaskLine(line);
+            if (!linked?.didaId) continue;
+            const id = linked.didaId;
+            const update = updates.get(id);
+            if (update === undefined) continue;
+            const checkbox = typeof update === "number";
+            if (checkbox) {
+                if (!taskParsed) continue;
+                if (this.pending.has(id) || taskParsed.checkbox === (update === 2 ? "x" : " ")) continue;
+                const start = line.indexOf("[") + 1;
+                const end = start + 1;
+                const text = update === 2 ? "x" : " ";
+                if (text === line.slice(start, end)) continue;
+                lines[i] = line.slice(0, start) + text + line.slice(end);
+                changes.push({ from: { line: i, ch: start }, to: { line: i, ch: end }, text });
+                continue;
+            }
+            const lineEnd = line.replace(/\r$/, "").length;
+            let text: string;
+            if (update?.didaId === null) {
+                text = line.slice(0, lineEnd).replace(/[ \t]*\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+(?:\)|[^)]*\))/, "");
+            } else {
+                const metadata: TaskLineMetadata = update ? { ...update } : { didaId: null, disconnected: true };
+                if (!line.includes("^[")) delete metadata.projectName;
+                text = taskParsed
+                    ? formatTaskLine(line.slice(0, lineEnd), metadata, this.plugin.t("common.untitledTask"))
+                    : formatLinkedTaskLine(line.slice(0, lineEnd), metadata, this.plugin.t("common.untitledTask"));
+            }
+            if (text === line.slice(0, lineEnd)) continue;
+            lines[i] = text + (line.endsWith("\r") ? "\r" : "");
+            changes.push({ from: { line: i, ch: 0 }, to: { line: i, ch: lineEnd }, text });
+        }
+        return { changes, updated: lines.join("\n") };
+    }
+
+    private async writeReferences(updates: ReferenceUpdates, requireAll: boolean) {
+        const { vault } = this.plugin.app;
+        const editorFor = (file: TFile) => this.plugin.taskNoteSyncManager?.editorFor?.(file);
+        let count = 0;
+        let failure: Error | undefined;
+        for (const file of await this.links.find(new Set(updates.keys()))) {
+            try {
+                if (file.extension === "canvas") {
+                    const changed = await updateCards(this.plugin.app, file,
+                        (text) => this.transformReferences(text, file, updates).updated,
+                        (content) => this.remember(file, content));
+                    if (changed) {
+                        // Live boards save asynchronously. Ignore our checkbox changes,
+                        // but keep observing unrelated edits made before Canvas saves.
+                        const snapshot = this.snapshots.get(file);
+                        for (const [id, row] of snapshot || []) {
+                            const status = updates.get(id);
+                            if (typeof status === "number" && !this.pending.has(id)) {
+                                row.checked = status === 2 ? row.rows.length : 0;
+                            }
+                        }
+                        count++;
+                    }
+                    continue;
+                }
+                const source = editorFor(file);
+                const content = source?.getValue() ?? await vault.cachedRead(file);
+                if (!content.includes("obsidian://dida-task?")) continue;
+                const { changes, updated } = this.transformReferences(content, file, updates);
+                if (!changes.length) continue;
+                const editor = editorFor(file);
+                if (editor) {
+                    if (editor.getValue() !== content) throw new Error("Editor changed during task update");
+                    this.remember(file, updated);
+                    editor.transaction({ changes });
+                } else {
+                    const saved = await vault.process(file, (current: string) => {
+                        if (current !== content || editorFor(file)) return current;
+                        this.remember(file, updated);
+                        return updated;
+                    });
+                    if (saved !== updated) throw new Error("File changed during task update");
+                }
+                count += changes.length;
+            } catch (error) {
+                failure = new Error(`${file.path}: ${error instanceof Error ? error.message : error}`);
+                console.warn("[DidaFocus] could not update task references", failure);
+            }
+        }
+        // Queue batches are idempotent. Retry the batch; unchanged rows are skipped.
+        if (requireAll && failure) throw failure;
+        return count;
     }
 
     setupNetworkListeners() {
@@ -53,23 +299,23 @@ export class NativeTaskSyncManager {
 
     detectNativeTasks(content: string, filePath: string): NativeTask[] {
         var tasks: NativeTask[] = [],
-            lines = content.split("\n");
+            lines = content.split(/\r?\n/);
         let inCodeBlock = false,
             codeBlockLang = "";
         let taskStack: Array<{ task: NativeTask; indentWidth: number; quotePrefix: string }> = [];
-        
+
         for (let i = 0; i < lines.length; i++) {
             var line = lines[i],
-                codeBlockMatch = line.match(/^(\s*)```(\w*)/);
-            
+                codeBlockMatch = line.match(/^\s*(?:>\s*)*(`{3,}|~{3,})/);
+
             if (codeBlockMatch) {
                 taskStack = this.retainTaskScopeForContinuation(taskStack, line);
-                if (inCodeBlock) {
+                if (inCodeBlock && codeBlockMatch[1].startsWith(codeBlockLang) && !line.slice(codeBlockMatch[0].length).trim()) {
                     inCodeBlock = false;
                     codeBlockLang = "";
-                } else {
+                } else if (!inCodeBlock) {
                     inCodeBlock = true;
-                    codeBlockLang = codeBlockMatch[2] || "unknown";
+                    codeBlockLang = codeBlockMatch[1];
                 }
             } else if (!inCodeBlock) {
                 if (line.includes("`")) {
@@ -79,7 +325,7 @@ export class NativeTaskSyncManager {
                         continue;
                     }
                 }
-                
+
                 const parsed = parseTaskLine(line);
                 if (parsed) {
                     const taskDate = parsed.dueDate ? parsed.dueDate.match(/(\d{4}-\d{2}-\d{2})/)?.[1] || null : null;
@@ -155,9 +401,9 @@ export class NativeTaskSyncManager {
 
     findParentTask(content: string, filePath: string, lineNumber: number): NativeTask | null {
         const tasks = this.detectNativeTasks(content, filePath);
-        const task = tasks.find(candidate => candidate.lineNumber === lineNumber);
+        const task = tasks.find((candidate) => candidate.lineNumber === lineNumber);
         if (!task || task.parentLineNumber === null) return null;
-        return tasks.find(candidate => candidate.lineNumber === task.parentLineNumber) || null;
+        return tasks.find((candidate) => candidate.lineNumber === task.parentLineNumber) || null;
     }
 
     private getIndentWidth(indent: string): number {

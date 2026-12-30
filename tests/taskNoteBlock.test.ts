@@ -234,9 +234,89 @@ import {
 }
 
 {
-    // 旧格式（标题里带 JSON）不再识别
+    // 旧内联 JSON 格式仍可识别，保存时会迁移为隐藏配置注释。
     const lines = ['> [!didafocus] {"range":"2026-06-17"}'];
-    assert.deepEqual(parseDidaFocusBlocks(lines), []);
+    const blocks = parseDidaFocusBlocks(lines);
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].hiddenConfig, false);
+    assert.equal(blocks[0].config.range, "2026-06-17");
+    const migrated = replaceDidaFocusBlockDeclaration(lines, blocks[0], "> [!didafocus]", blocks[0].config);
+    assert.deepEqual(migrated, [
+        "> [!didafocus] 2026-06-17",
+        '> <!-- didafocus:config {"range":"2026-06-17"} -->'
+    ]);
 }
 
 console.log("taskNoteBlock tests passed");
+
+{
+    const config = {
+        range: "all",
+        projects: [],
+        tags: ["one", "two"],
+        titleRegex: "^Read",
+        includeCompleted: false
+    };
+    const parsed = parseDidaFocusBlockConfig(serializeDidaFocusBlockConfig(config));
+    assert.deepEqual(parsed.config, config);
+    assert.ok(parseDidaFocusBlockConfig('{"range":"today","titleRegex":"["}').error);
+    const legacy = parseDidaFocusBlockConfig('{"range":"today","task_name":".*周会.*"}');
+    assert.equal(legacy.config.titleRegex, ".*周会.*");
+    assert.deepEqual(parseDidaFocusBlockConfig(serializeDidaFocusBlockConfig(legacy.config)).config, legacy.config);
+    for (const fields of [{ task_name: "[" }, { task_name: null }, { task_name: "x", titleContains: "y" }, { task_name: "x", titleRegex: "y" }]) {
+        assert.ok(parseDidaFocusBlockConfig(JSON.stringify({ range: "today", ...fields })).error);
+    }
+    assert.ok(parseDidaFocusBlockConfig('{"range":"week","tags":"bad"}').error);
+    assert.equal(parseDidaFocusBlockConfig('{"range":"today"}').range.type, "day");
+    assert.equal(parseDidaFocusBlockConfig('{"range":"all"}').range.type, "all");
+    assert.equal(parseDidaFocusBlockConfig('{"range":"all"}').config.includeCompleted, false);
+}
+
+{
+    const lines = [
+        "> [!didafocus] Filters",
+        '> <!-- didafocus:config {"range":"2026-06-25","includeCompleted":false,"tags":["work"],"titleContains":"plan"} -->',
+        "> <!-- didafocus:start -->",
+        "> <!-- didafocus:generated r1 -->",
+        "> - [ ] One [Dida](obsidian://dida-task?didaId=r1)",
+        "> - [ ] Pinned [Dida](obsidian://dida-task?didaId=r2)",
+        "> My comment",
+        "> <!-- didafocus:end -->",
+        "> - [ ] Outside [Dida](obsidian://dida-task?didaId=r3)"
+    ];
+    const [block] = parseDidaFocusBlocks(lines);
+    assert.equal(block.config.includeCompleted, false);
+    assert.deepEqual(block.config.tags, ["work"]);
+    assert.equal(block.config.titleContains, "plan");
+    const { collectBlockRows, refreshBlockRows } = require("../src/taskNoteBlock");
+    const rows = collectBlockRows(lines, block);
+    assert.deepEqual([...rows.owned], ["r1"]);
+    assert.equal(rows.manualIds.has("r2"), true);
+    assert.equal(rows.manualIds.has("r3"), true);
+    assert.equal(rows.manualIds.has("r1"), false);
+    assert.ok(rows.keep.some((line: string) => line.includes("Pinned")));
+    assert.ok(rows.keep.some((line: string) => line.includes("My comment")));
+    const refreshed = refreshBlockRows(lines, block, ["> - [ ] Updated [Dida](obsidian://dida-task?didaId=r1)"], rows.keep);
+    const text = refreshed.join("\n");
+    assert.match(text, /didafocus:generated r1 -->/);
+    assert.match(text, /Updated/);
+    assert.match(text, /Pinned/);
+    assert.match(text, /My comment/);
+    assert.match(text, /Outside/);
+}
+
+{
+    const { splitTaskLinks } = require("../src/taskNoteBlock");
+    const content = [
+        "> [!didafocus] Rolling",
+        '> <!-- didafocus:config {"range":"2026-06-17"} -->',
+        "> <!-- didafocus:start -->",
+        "> - [ ] Generated [Dida](obsidian://dida-task?didaId=gen1)",
+        "> <!-- didafocus:end -->",
+        "- [ ] Manual [Dida](obsidian://dida-task?didaId=manual1)"
+    ].join("\n");
+    const split = splitTaskLinks(content, "> [!todo]");
+    assert.deepEqual([...split.generated], ["gen1"]);
+    assert.equal(split.manualContent.includes("didaId=gen1"), false);
+    assert.equal(split.manualContent.includes("didaId=manual1"), true);
+}

@@ -22,4 +22,11 @@ assert.equal(
     "nonexistent tasks should not resolve to an arbitrary fallback index"
 );
 
+assert.equal(
+    resolveTaskIndex(tasks, { id: "removed-child" }, 1),
+    -1,
+    "stale task with an id must not fall back to a visible index"
+);
+assert.equal(resolveTaskIndex(tasks, {}, 1), 1, "identity-less placeholder may still use a visible index");
+
 console.log("taskIndex regression test passed");

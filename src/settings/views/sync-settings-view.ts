@@ -156,6 +156,16 @@ export class SyncSettingsView extends AbstractSettingsView {
                 }));
 
         new Setting(notesSection)
+            .setName(this.t("settings.sync.noteTitleFilename.name"))
+            .setDesc(this.t("settings.sync.noteTitleFilename.desc"))
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.didaNoteSyncTitleToFilename)
+                .onChange(async value => {
+                    this.plugin.settings.didaNoteSyncTitleToFilename = value;
+                    await this.plugin.saveSettings();
+                }));
+
+        new Setting(notesSection)
             .setName(this.t("settings.sync.noteFolder.name"))
             .setDesc(this.t("settings.sync.noteFolder.desc"))
             .addText((text) => text

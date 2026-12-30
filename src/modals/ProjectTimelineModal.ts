@@ -1855,8 +1855,13 @@ export class ProjectTimelineModal {
                 const taskView = this.plugin.getTaskViewSafely();
                 if (taskView) void taskView.renderTaskList();
             },
-            writeNativeLines: (liveTask, oldDueDate, newDueDate) =>
-                updateNativeTaskScheduleLines(this.plugin, this.app, liveTask, oldDueDate, newDueDate)
+            writeNativeLines: async (liveTask, oldDueDate, newDueDate) => {
+                if (liveTask?.didaId && this.plugin.nativeTaskSyncManager?.projectTask) {
+                    await this.plugin.nativeTaskSyncManager.projectTask(liveTask, false, true);
+                    return;
+                }
+                await updateNativeTaskScheduleLines(this.plugin, this.app, liveTask, oldDueDate, newDueDate);
+            }
         });
         return pending || Promise.resolve();
     }
@@ -1879,7 +1884,11 @@ export class ProjectTimelineModal {
         if (taskView) void taskView.renderTaskList();
         await this.plugin.saveSettings();
         if (task.didaId) {
-            await updateNativeTaskScheduleLines(this.plugin, this.app, task, task.dueDate || null, task.dueDate || null);
+            if (this.plugin.nativeTaskSyncManager?.projectTask) {
+                await this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
+            } else {
+                await updateNativeTaskScheduleLines(this.plugin, this.app, task, task.dueDate || null, task.dueDate || null);
+            }
         }
         if (this.plugin.settings.accessToken && task.didaId) {
             setTimeout(() => {

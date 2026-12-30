@@ -34,14 +34,16 @@ export class PersistentProjectionQueue {
         });
     }
 
-    async remove(operation: SyncProjectionOperation) {
-        this.host.settings.pendingSyncProjections = this.list().filter(item => item !== operation);
-        await this.host.saveSettings();
+    remove(operations: SyncProjectionOperation | SyncProjectionOperation[]) {
+        const completed = new Set(Array.isArray(operations) ? operations : [operations]);
+        this.host.settings.pendingSyncProjections = this.list().filter((item) => !completed.has(item));
     }
 
-    async markFailed(operation: SyncProjectionOperation, error: unknown) {
-        operation.attempts += 1;
-        operation.lastError = error instanceof Error ? error.message : String(error);
-        await this.host.saveSettings();
+    markFailed(operations: SyncProjectionOperation | SyncProjectionOperation[], error: unknown) {
+        const failed = Array.isArray(operations) ? operations : [operations];
+        for (const operation of failed) {
+            operation.attempts += 1;
+            operation.lastError = error instanceof Error ? error.message : String(error);
+        }
     }
 }

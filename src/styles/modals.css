@@ -1,6 +1,61 @@
 /* modals.css — 独立弹窗、四象限、番茄钟、任务写入笔记、笔记同步与确认框 */
 
 /* 滴答清单同步插件样式 */
+.dida-linked-container .modal-bg {
+    opacity: 0.1;
+}
+
+.modal.dida-linked-task {
+    width: min(368px, calc(100vw - 20px));
+    max-height: min(70vh, 460px);
+    padding: 14px 16px 12px;
+    border-radius: 12px;
+}
+
+.modal.dida-linked-task.is-anchored {
+    position: fixed;
+}
+
+.dida-linked-task .modal-header {
+    display: none;
+}
+
+.dida-linked-task .dida-task-detail-header {
+    padding-right: 22px;
+}
+
+.dida-linked-task .dida-task-detail-textarea,
+.dida-linked-task .dida-task-detail-title-input {
+    max-height: 24vh;
+    overflow-y: auto;
+}
+
+.dida-linked-task .dida-task-detail-footer button {
+    font-size: inherit;
+}
+
+.dida-linked-task .dida-task-detail-footer button:not(.mod-cta) {
+    background: transparent;
+    box-shadow: none;
+    height: 24px;
+}
+
+.dida-linked-task .dida-task-detail-project {
+    max-width: 38%;
+    color: inherit;
+}
+
+.dida-linked-task .dida-task-detail-project span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dida-linked-task .mod-cta {
+    margin-left: auto;
+    padding-inline: 12px;
+    height: 26px;
+}
+
 .dida-focus-modal {
     max-width: 500px;
 }
@@ -291,23 +346,49 @@
     color: var(--text-error);
 }
 
-.dida-task-note-block-editor {
-    margin: 14px 0;
-    padding: var(--dida-space-12) 14px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--dida-radius-lg);
-    background: var(--background-secondary);
+.dida-task-note-sync-modal-shell:has(.dida-task-note-block-editor) {
+    width: min(440px, 92vw);
+}
 
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    margin: var(--dida-space-8) 0;
-    padding: var(--dida-space-8) var(--dida-space-12);
+.dida-task-note-block-editor {
+    --label-width: 8em;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin: 8px 0;
+    font-size: var(--font-ui-small);
 }
 
 .dida-task-note-block-editor .setting-item {
-    padding: 7px 0;
-    min-height: 0;
+    display: grid;
+    grid-template-columns: var(--label-width) minmax(0, 1fr);
+    align-items: center;
+    padding: 0;
+    margin: 0;
+    gap: 0;
+    border: 0;
+    min-height: 32px;
+}
+
+.dida-task-note-block-editor .setting-item-info {
+    margin: 0;
+}
+
+.dida-task-note-block-editor .setting-item-name {
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.dida-task-note-block-editor .setting-item-control :is(input[type="text"], select:not(.is-measuring)) {
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--input-radius);
+    background-color: var(--background-modifier-form-field);
+    box-shadow: none;
+    color: var(--text-normal);
 }
 
 .dida-task-note-config-preview {
@@ -2011,5 +2092,300 @@
         max-width: calc(100vw - 24px);
         height: calc(100vh - 32px);
         max-height: calc(100vh - 32px);
+    }
+}
+
+/* Todo block filters, drag controls and preview actions */
+.dida-todo-target {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.dida-todo-target span:last-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dida-todo-target svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+}
+
+.dida-task-note-sync-modal .dida-calendar-buttons {
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dida-priority-menu-icon.dida-todo-flag {
+    margin: 0;
+    vertical-align: text-bottom;
+}
+
+.dida-todo-actions {
+    display: inline-flex;
+    gap: 2px;
+    margin-inline-start: auto;
+    vertical-align: middle;
+}
+
+.cm-callout .dida-todo-actions {
+    margin-inline-end: 30px;
+}
+
+.dida-todo-actions .clickable-icon {
+    color: var(--text-muted);
+    padding: 3px 5px;
+    height: auto;
+    box-shadow: none;
+    background: transparent;
+}
+
+.dida-todo-actions .clickable-icon:hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
+}
+
+.dida-block-heading {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding-inline-end: 20px;
+}
+
+.dida-block-heading h3 {
+    flex-shrink: 0;
+    font-size: var(--font-ui-large);
+    font-weight: var(--font-semibold);
+}
+
+.dida-block-lists summary {
+    display: grid;
+    grid-template-columns: var(--label-width) minmax(0, 1fr);
+    align-items: center;
+    padding: 0;
+    margin: 0;
+    gap: 0;
+    border: 0;
+    min-height: 32px;
+    cursor: pointer;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.dida-block-tag-row {
+    display: grid;
+    grid-template-columns: var(--label-width) minmax(0, 1fr);
+    align-items: start;
+    padding: 0;
+    margin: 4px 0 10px;
+    gap: 0;
+    border: 0;
+    min-height: 32px;
+}
+
+.dida-block-lists summary > span:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--input-radius);
+    background-color: var(--background-modifier-form-field);
+    box-shadow: none;
+    color: var(--text-normal);
+}
+
+.dida-block-dates {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    margin-inline-start: var(--label-width);
+    margin-top: -4px;
+    color: var(--text-muted);
+}
+
+.dida-block-dates input {
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0 6px;
+    font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--input-radius);
+    background-color: var(--background-modifier-form-field);
+    box-shadow: none;
+    color: var(--text-normal);
+}
+
+.dida-block-filters summary {
+    cursor: pointer;
+    padding: 6px 0;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dida-block-choices {
+    max-height: 155px;
+    overflow-y: auto;
+    margin-inline-start: var(--label-width);
+    margin-top: 4px;
+    background: var(--background-secondary);
+    border-radius: var(--input-radius);
+}
+
+.dida-block-choices label {
+    display: flex;
+    align-items: center;
+    padding: 4px 8px;
+    gap: 8px;
+    min-height: 32px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.dida-block-choices label:hover,
+.dida-block-tags button:hover {
+    background: var(--background-modifier-hover);
+}
+
+.dida-block-lists summary span span:first-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dida-block-lists summary svg {
+    display: block;
+    color: var(--text-muted);
+    --icon-size: 14px;
+}
+
+.dida-block-lists[open] summary svg {
+    transform: rotate(180deg);
+}
+
+.dida-block-tag-row > label {
+    line-height: 32px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+}
+
+.dida-block-tag-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    gap: 4px;
+    padding: 3px 5px;
+    font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--input-radius);
+    background-color: var(--background-modifier-form-field);
+    box-shadow: none;
+    color: var(--text-normal);
+    cursor: text;
+}
+
+.dida-block-tag-field:focus-within {
+    border-color: var(--background-modifier-border-focus);
+    box-shadow: 0 0 0 1px var(--background-modifier-border-focus);
+}
+
+.dida-block-tag-field input[type="search"] {
+    flex: 1 1 5em;
+    min-width: 0;
+    height: 24px;
+    padding: 0 3px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.dida-block-selected {
+    display: contents;
+}
+
+.dida-block-selected button span {
+    display: flex;
+    --icon-size: 13px;
+}
+
+.dida-block-tags:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-height: 90px;
+    overflow-y: auto;
+    margin-top: 5px;
+}
+
+.dida-block-selected button {
+    height: auto;
+    min-height: 24px;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 7px;
+    border-radius: 5px;
+    box-shadow: none;
+    background: color-mix(in srgb, var(--interactive-accent) 13%, var(--background-primary));
+    color: var(--text-normal);
+    font-size: var(--font-ui-smaller);
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.dida-block-tags button {
+    height: auto;
+    min-height: 24px;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 7px;
+    border-radius: 5px;
+    box-shadow: none;
+    background: var(--background-secondary);
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+
+.dida-task-note-sync-modal:has(.dida-block-heading) .dida-calendar-buttons button {
+    min-height: 32px;
+    border-radius: var(--button-radius);
+    box-shadow: none;
+}
+
+.dida-task-note-sync-modal:has(.dida-block-heading) .mod-cta {
+    background: var(--interactive-accent);
+}
+
+@media (max-width: 460px) {
+    .dida-task-note-block-editor {
+        --label-width: 6.5em;
+    }
+
+    .dida-block-dates:has(span) {
+        margin-inline-start: 0;
+    }
+
+    .dida-block-choices label,
+    .dida-block-tags button {
+        min-height: 32px;
     }
 }

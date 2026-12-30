@@ -1,6 +1,6 @@
 import { Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
-import { setIcon } from "obsidian";
+import { editorInfoField, MarkdownFileInfo, setIcon } from "obsidian";
 import { parseTaskLine } from "../taskLineFormat";
 import { Translator } from "../i18n";
 import { acquireViewportSync, getVisibleViewport } from "../viewport";
@@ -10,8 +10,15 @@ interface NativeTaskActionDom {
     button: HTMLButtonElement;
 }
 
+type EditorInfo = MarkdownFileInfo | null | undefined;
+type OpenAction = (info: EditorInfo, lineNumber: number, event?: MouseEvent) => void;
+type UnlinkedClickAction = (info: EditorInfo, lineNumber: number, dom: NativeTaskActionDom) => void;
+type AddAction = (info: EditorInfo, lineNumber: number) => void | Promise<void>;
+type LocateAction = (info: EditorInfo, lineNumber: number) => void;
+
 interface ArmedAddState extends NativeTaskActionDom {
     lineNumber: number;
+    info: EditorInfo;
     expiresAt: number;
     timer: number;
     bubble: HTMLElement;
@@ -54,10 +61,10 @@ class NativeTaskActionWidget extends WidgetType {
     constructor(
         private lineNumber: number,
         private linked: boolean,
-        private onOpen: (lineNumber: number, event?: MouseEvent) => void,
-        private onUnlinkedClick: (lineNumber: number, dom: NativeTaskActionDom) => void,
+        private onOpen: OpenAction,
+        private onUnlinkedClick: UnlinkedClickAction,
         private isArmed: (lineNumber: number) => boolean,
-        private onDomAttachedWhileArmed: (lineNumber: number, dom: NativeTaskActionDom) => void,
+        private onDomAttachedWhileArmed: (lineNumber: number, dom: NativeTaskActionDom, info: EditorInfo) => void,
         private t: Translator
     ) {
         super();
@@ -67,28 +74,30 @@ class NativeTaskActionWidget extends WidgetType {
         return other.lineNumber === this.lineNumber && other.linked === this.linked;
     }
 
-    toDOM() {
-        const wrapper = document.createElement("span");
+    toDOM(view: EditorView) {
+        const wrapper = view.dom.ownerDocument.createElement("span");
         wrapper.className = "dida-native-task-action-widget-wrap";
-        const button = document.createElement("button");
+        const button = view.dom.ownerDocument.createElement("button");
         button.type = "button";
         button.className = "dida-native-task-action-widget";
         button.setAttribute("aria-label", this.t(this.linked ? "nativeTask.openActions" : "nativeTask.addToDida"));
         setIcon(button, this.linked ? "circle-check" : "circle-plus");
         wrapper.appendChild(button);
         const dom: NativeTaskActionDom = { wrapper, button };
+        const info = view.state.field(editorInfoField, false);
         if (!this.linked && this.isArmed(this.lineNumber)) {
             wrapper.classList.add("is-confirming");
             button.classList.add("is-confirming");
-            this.onDomAttachedWhileArmed(this.lineNumber, dom);
+            this.onDomAttachedWhileArmed(this.lineNumber, dom, info);
         }
+        button.onmousedown = event => event.preventDefault();
         button.onclick = event => {
             event.preventDefault();
             event.stopPropagation();
             if (this.linked) {
-                this.onOpen(this.lineNumber, event);
+                this.onOpen(info, this.lineNumber, event);
             } else {
-                this.onUnlinkedClick(this.lineNumber, dom);
+                this.onUnlinkedClick(info, this.lineNumber, dom);
             }
         };
         return wrapper;
@@ -101,15 +110,15 @@ class NativeTaskActionWidget extends WidgetType {
 
 function buildDecorations(
     view: EditorView,
-    onOpen: (lineNumber: number, event?: MouseEvent) => void,
-    onUnlinkedClick: (lineNumber: number, dom: NativeTaskActionDom) => void,
+    onOpen: OpenAction,
+    onUnlinkedClick: UnlinkedClickAction,
     isArmed: (lineNumber: number) => boolean,
-    onDomAttachedWhileArmed: (lineNumber: number, dom: NativeTaskActionDom) => void,
+    onDomAttachedWhileArmed: (lineNumber: number, dom: NativeTaskActionDom, info: EditorInfo) => void,
     enabled: () => boolean,
     t: Translator
 ): DecorationSet {
     const builder = new RangeSetBuilder<Decoration>();
-    if (!enabled()) return builder.finish();
+    if (!enabled() || !view.state.field(editorInfoField, false)?.editor) return builder.finish();
     const seen = new Set<number>();
     for (const range of view.visibleRanges) {
         let position = range.from;
@@ -141,11 +150,11 @@ function buildDecorations(
 }
 
 export function createNativeTaskActionExtension(
-    onOpen: (lineNumber: number, event?: MouseEvent) => void,
+    onOpen: OpenAction,
     enabled: () => boolean,
     t: Translator,
-    onAddToDida?: (lineNumber: number) => void | Promise<void>,
-    onLocateLinkedTask?: (lineNumber: number) => void
+    onAddToDida?: AddAction,
+    onLocateLinkedTask?: LocateAction
 ): Extension {
     let armed: ArmedAddState | null = null;
     let addInFlight = false;
@@ -164,7 +173,7 @@ export function createNativeTaskActionExtension(
         current.button.classList.remove("is-confirming");
     };
 
-    const arm = (lineNumber: number, dom: NativeTaskActionDom) => {
+    const arm = (info: EditorInfo, lineNumber: number, dom: NativeTaskActionDom) => {
         resetArmed();
         const bubble = document.createElement("div");
         bubble.className = "dida-native-task-add-bubble";
@@ -181,6 +190,7 @@ export function createNativeTaskActionExtension(
         }, 3000);
         armed = {
             lineNumber,
+            info,
             expiresAt: Date.now() + 3000,
             timer,
             bubble,
@@ -198,11 +208,12 @@ export function createNativeTaskActionExtension(
         armed.releaseViewport = acquireViewportSync(doc, doc.defaultView || window, reposition);
     };
 
-    const handleUnlinkedClick = (lineNumber: number, dom: NativeTaskActionDom) => {
+    const handleUnlinkedClick = (info: EditorInfo, lineNumber: number, dom: NativeTaskActionDom) => {
         if (addInFlight) return;
         if (armed && armed.lineNumber === lineNumber && Date.now() <= armed.expiresAt) {
+            const actionInfo = info || armed.info;
             resetArmed();
-            const result = onAddToDida?.(lineNumber);
+            const result = onAddToDida?.(actionInfo, lineNumber);
             if (result && typeof (result as Promise<void>).finally === "function") {
                 addInFlight = true;
                 void (result as Promise<void>).finally(() => {
@@ -211,14 +222,15 @@ export function createNativeTaskActionExtension(
             }
             return;
         }
-        arm(lineNumber, dom);
+        arm(info, lineNumber, dom);
     };
 
     const isArmed = (lineNumber: number) => !!armed && armed.lineNumber === lineNumber && Date.now() <= armed.expiresAt;
-    const onDomAttachedWhileArmed = (lineNumber: number, dom: NativeTaskActionDom) => {
+    const onDomAttachedWhileArmed = (lineNumber: number, dom: NativeTaskActionDom, info: EditorInfo) => {
         if (!armed || armed.lineNumber !== lineNumber) return;
         armed.wrapper = dom.wrapper;
         armed.button = dom.button;
+        if (info) armed.info = info;
         armed.reposition();
     };
 
@@ -252,7 +264,7 @@ export function createNativeTaskActionExtension(
             if (!parsed?.didaId) return false;
             event.preventDefault();
             event.stopPropagation();
-            onLocateLinkedTask(line.number - 1);
+            onLocateLinkedTask(view.state.field(editorInfoField, false), line.number - 1);
             return true;
         }
     });
