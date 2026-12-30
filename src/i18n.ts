@@ -32,6 +32,17 @@ const en = {
     "cmd.ribbonNotes": "Write tasks to note",
     "cmd.ribbonWebApp": "Open Dida web app",
 
+    "webApp.back": "Back",
+    "webApp.forward": "Forward",
+    "webApp.reload": "Reload",
+    "webApp.stopLoading": "Stop loading",
+    "webApp.openExternal": "Open in browser",
+    "webApp.minimize": "Minimize",
+    "webApp.loading": "Loading Dida web app…",
+    "webApp.loadFailed": "Failed to load page",
+    "webApp.loadFailedDesc": "Check your network connection and try again, or open the page in an external browser.",
+    "webApp.retry": "Retry",
+
     // ------------------------------------------------------------ settings tabs
     "settings.tab.sync": "Sync",
     "settings.tab.views": "Views",
@@ -1253,6 +1264,17 @@ const zh: Record<MessageKey, string> = {
     "cmd.ribbonQuadrant": "滴答四象限视图",
     "cmd.ribbonNotes": "同步任务到笔记",
     "cmd.ribbonWebApp": "打开滴答清单网页版",
+
+    "webApp.back": "后退",
+    "webApp.forward": "前进",
+    "webApp.reload": "刷新",
+    "webApp.stopLoading": "停止加载",
+    "webApp.openExternal": "在浏览器中打开",
+    "webApp.minimize": "最小化",
+    "webApp.loading": "正在加载滴答清单网页版…",
+    "webApp.loadFailed": "网页加载失败",
+    "webApp.loadFailedDesc": "请检查网络连接后重试，或在浏览器中打开。",
+    "webApp.retry": "重试",
 
     "settings.tab.sync": "同步",
     "settings.tab.views": "视图",

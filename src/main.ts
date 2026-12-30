@@ -29,6 +29,7 @@ import { TaskSuggestionPopup } from './modals/TaskSuggestionPopup';
 import { DatePickerModal } from './modals/DatePickerModal';
 import { TimelineViewModal } from './modals/TimelineViewModal';
 import { QuadrantViewModal } from './modals/QuadrantViewModal';
+import { DidaWebAppModal } from './modals/DidaWebAppModal';
 import { SyncFailureModal } from './modals/SyncFailureModal';
 import { SyncDeletionReviewModal } from './modals/SyncDeletionReviewModal';
 import { DidaFocusSettingTab } from './settings/DidaFocusSettingTab';
@@ -222,6 +223,7 @@ export default class DidaFocusPlugin extends Plugin {
     /** 自动同步里颜色接口失败弹窗每次会话只弹一次，避免重复打扰；手动同步仍会展示。 */
     _colorFetchFailureModalShown: boolean = false;
     timelineRibbonIconEl: HTMLElement | null = null;
+    webAppModal: DidaWebAppModal | null = null;
     isManualSyncing: boolean = false;
     _cachedTaskLeaf: any = null;
     private taskViewDockPersistTimer: number | null = null;
@@ -532,6 +534,8 @@ export default class DidaFocusPlugin extends Plugin {
     }
 
     async onunload() {
+        this.webAppModal?.close();
+        this.webAppModal = null;
         this.releaseViewportSync();
         this.taskViewDockPluginUnloading = true;
         if (this.taskViewDockPersistTimer !== null) {
@@ -3453,6 +3457,22 @@ export default class DidaFocusPlugin extends Plugin {
 
     openDidaWebApp() {
         const url = this.apiClient?.getServiceConfig()?.webUrl || "https://dida365.com/";
+        if (!Platform.isMobile && typeof (this.app as any).getWebviewPartition === "function") {
+            if (this.webAppModal && this.webAppModal.containerEl.isConnected) {
+                this.webAppModal.restore();
+                return;
+            }
+            this.webAppModal = null;
+            for (let i = 0; i < 20 && layerManager.hasOpenLayers(); i++) {
+                if (!layerManager.dismissTop("api")) break;
+            }
+            const modal = new DidaWebAppModal(this.app, this, url, () => {
+                if (this.webAppModal === modal) this.webAppModal = null;
+            });
+            this.webAppModal = modal;
+            modal.open();
+            return;
+        }
         const webviewer = (this.app as any).internalPlugins?.getEnabledPluginById?.("webviewer");
         if (webviewer && typeof webviewer.openUrl === "function") {
             webviewer.openUrl(url, "tab", true);
