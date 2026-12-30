@@ -111,6 +111,20 @@
     word-break: break-word;
 }
 
+.dida-inline-task-title-row > .dida-inline-task-title {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dida-inline-task-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    margin-left: auto;
+    flex: 0 0 auto;
+    max-width: 100%;
+}
+
 .dida-inline-task-project,
 .dida-inline-task-date {
     display: inline-flex;

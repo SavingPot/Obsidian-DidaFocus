@@ -311,24 +311,31 @@ export class InlineTaskBlockChild extends MarkdownRenderChild {
             }
         });
 
+        const metaRow = titleRow.createDiv("dida-inline-task-meta");
+
+        let hasProject = false;
         if (this.config.projects.length === 0) {
             const projectName = this.plugin.getProjectDisplayName(task.projectName || INBOX_PROJECT_NAME);
-            titleRow.createSpan({ cls: "dida-inline-task-project", text: projectName });
+            metaRow.createSpan({ cls: "dida-inline-task-project", text: projectName });
+            hasProject = true;
         }
 
+        let hasDate = false;
         const scheduleText = this.formatScheduleText(task);
         if (scheduleText) {
-            const dateEl = titleRow.createSpan({ cls: "dida-inline-task-date" });
+            const dateEl = metaRow.createSpan({ cls: "dida-inline-task-date" });
             setIconElement(dateEl.createSpan({ cls: "dida-inline-task-date-icon" }), "calendar-days");
             dateEl.createSpan({ text: scheduleText });
             const dateState = getTaskRowDateState(task);
             if (dateState === "overdue") dateEl.addClass("is-overdue");
             else if (dateState === "today") dateEl.addClass("is-today");
+            hasDate = true;
         }
 
-        renderTaskCheckItemsProgress(titleRow, task, {
+        const progress = renderTaskCheckItemsProgress(metaRow, task, {
             extraClass: "dida-inline-task-checkitems"
         });
+        if (!hasProject && !hasDate && !progress) metaRow.remove();
 
         renderTaskTagChips(body, task, (tag) => this.plugin.getTagHue(tag), {
             rowClass: "dida-inline-task-tags"
