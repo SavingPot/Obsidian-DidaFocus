@@ -1,22 +1,22 @@
 import { App, Notice } from 'obsidian';
 import DidaFocusPlugin from '../main';
-import { formatYearMonth, resolveUiLocale } from '../i18n';
+import { formatMonthShort, formatWeekdayShort, resolveUiLocale } from '../i18n';
 import { resolveTaskIndex } from '../taskIndex';
 import { getDidaTaskTreeKey } from '../taskTree';
 import { isTaskAbandoned } from '../taskStatus';
 import { DidaTask, INBOX_PROJECT_NAME } from '../types';
 import { debounce, setIconElement, setTextWithIcon, translateRepeatFlag } from '../utils';
 import { AddTaskModal } from './AddTaskModal';
-import { DatePickerModal } from './DatePickerModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { TaskScheduleValue } from '../taskSchedule';
-import { getTimeGridTaskSegment, isPointTimeGridTask } from '../timeGrid';
+import { getCalendarDateKey } from '../calendarMonth';
+import { CalendarTaskPaint, getCalendarTaskPaint } from '../calendarColor';
+import { isPointTimeGridTask } from '../timeGrid';
 import { TaskDetailsPanel, TaskDetailsPopup } from '../views/TaskDetailsPanel';
 import { TaskStore, TaskStoreDelta, buildTaskSignature } from '../taskStore';
-import { applyTaskPriorityClass, renderTaskTitleContent } from '../taskCardRenderer';
 import { createTaskCheckbox, renderTaskTitleElement } from '../taskPresenter';
 import { KeyedNodeEntry, reconcileKeyedChildren } from '../domReconciler';
-import { formatTaskCalendarDateLabel, getTaskCheckItemsProgress, getTaskParentLabel, getTaskPathLabel, getTaskRowDateState, isTaskAllDay } from '../taskViewModel';
+import { getTaskCheckItemsProgress, getTaskParentLabel, getTaskPathLabel, isTaskAllDay } from '../taskViewModel';
 import { updateTaskPriorityFromHost, updateTaskScheduleFromHost } from '../taskHostActions';
 
 export class TimelineViewModal {
@@ -35,6 +35,7 @@ export class TimelineViewModal {
     private taskDetailsTask: DidaTask | null = null;
     private taskDetailsTab = "task-tab";
     private timelineShellKey = "";
+    private pendingScrollToToday = false;
     private storeUnsubscribe: (() => void) | null = null;
     private applyingStoreDelta = false;
 
@@ -54,6 +55,8 @@ export class TimelineViewModal {
     }
 
     open() {
+        this.selectedDate = new Date();
+        this.pendingScrollToToday = true;
         this.createCustomWindow();
         this.subscribeTaskStore();
         this.renderTimelineView();
@@ -94,7 +97,7 @@ export class TimelineViewModal {
         this.overlayElement = document.body.createDiv("dida-timeline-custom-window-overlay");
         this.overlayElement.onclick = () => this.close();
 
-        this.windowElement = document.body.createDiv("dida-timeline-custom-window");
+        this.windowElement = document.body.createDiv("dida-timeline-custom-window dida-agenda-window");
         const header = this.windowElement.createDiv("dida-timeline-custom-window-header");
 
         const title = header.createEl("h2", {
@@ -102,7 +105,16 @@ export class TimelineViewModal {
         });
         setTextWithIcon(title, this.plugin.t("timeline.title"), "calendar-check");
 
-        const closeBtn = header.createEl("button", {
+        const actions = header.createDiv("dida-agenda-header-actions");
+        const todayBtn = actions.createEl("button", {
+            cls: "dida-agenda-today-btn",
+            text: this.plugin.t("timeline.today")
+        });
+        todayBtn.onclick = (e) => {
+            e.stopPropagation();
+            this.scrollToAgendaToday("smooth");
+        };
+        const closeBtn = actions.createEl("button", {
             cls: "dida-timeline-custom-window-close"
         });
         setIconElement(closeBtn, "x");
@@ -114,43 +126,47 @@ export class TimelineViewModal {
 
     private getTimelineShellKey(): string {
         return JSON.stringify([
-            this.selectedDate ? this.selectedDate.toDateString() : "",
-            this.displayYear,
-            this.displayMonth,
-            this.isCalendarExpanded,
             this.plugin.getUiLanguage(),
             !!this.windowElement
         ]);
     }
 
-    /** 最近事项视图外壳（日期条 + 任务列表容器 + 悬浮按钮）只建一次，任务行按 key 增量协调。 */
+    /** 日程视图外壳（日期分组列表容器 + 悬浮按钮）只建一次，日期分组与任务行按 key 增量协调。 */
     renderTimelineView() {
         if (!this.contentEl) return;
         const container = this.contentEl;
         const shellKey = this.getTimelineShellKey();
-        let taskList = container.querySelector<HTMLElement>(".dida-timeline-task-list");
-        let selector = container.querySelector<HTMLElement>(".dida-timeline-date-selector");
-        if (this.timelineShellKey !== shellKey || !taskList || !selector) {
-            if (selector) {
-                const temp = document.createElement("div");
-                this.renderDateSelector(temp);
-                const fresh = temp.firstElementChild;
-                if (fresh) selector.replaceWith(fresh);
-            } else {
-                this.renderDateSelector(container);
-            }
-            if (!container.querySelector(".dida-timeline-container")) {
-                const timelineContainer = container.createDiv("dida-timeline-container");
-                taskList = timelineContainer.createDiv("dida-timeline-task-list");
-                this.renderFloatingActionButton(container);
-            } else {
-                taskList = container.querySelector<HTMLElement>(".dida-timeline-task-list")
-                    || container.createDiv("dida-timeline-container").createDiv("dida-timeline-task-list");
-            }
+        let agendaList = container.querySelector<HTMLElement>(".dida-agenda-list");
+        if (this.timelineShellKey !== shellKey || !agendaList) {
+            container.empty();
+            const timelineContainer = container.createDiv("dida-timeline-container dida-agenda-container");
+            agendaList = timelineContainer.createDiv("dida-agenda-list");
+            this.renderFloatingActionButton(container);
             this.timelineShellKey = shellKey;
         }
-        this.renderTimelineTaskList(taskList!);
+        this.renderAgendaList(agendaList);
         this.syncTimelineDetailsAfterRender();
+        if (this.pendingScrollToToday) {
+            this.pendingScrollToToday = false;
+            this.scrollToAgendaToday("auto");
+        }
+    }
+
+    private scrollToAgendaToday(behavior: ScrollBehavior = "smooth"): void {
+        if (!this.contentEl) return;
+        const todayKey = getCalendarDateKey(new Date());
+        const target = this.contentEl.querySelector<HTMLElement>(
+            `.dida-agenda-day[data-agenda-date-key="${todayKey}"]`
+        );
+        if (!target) return;
+        const containerRect = this.contentEl.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const top = Math.max(0, this.contentEl.scrollTop + targetRect.top - containerRect.top - 8);
+        try {
+            this.contentEl.scrollTo({ top, behavior });
+        } catch (e) {
+            this.contentEl.scrollTop = top;
+        }
     }
 
     private syncTimelineDetailsAfterRender(): void {
@@ -164,211 +180,12 @@ export class TimelineViewModal {
         popup.reposition();
     }
 
-    private shiftSelectedDay(delta: number): void {
-        const next = new Date(this.selectedDate);
-        next.setDate(next.getDate() + delta);
-        this.selectedDate = next;
-        this.displayYear = next.getFullYear();
-        this.displayMonth = next.getMonth();
-        this.renderTimelineView();
-    }
-
-    renderDateSelector(container: HTMLElement) {
-        const selector = container.createDiv("dida-timeline-date-selector");
-        const nav = selector.createDiv("dida-timeline-month-nav");
-        nav.createEl("button", {
-            text: "<",
-            cls: "dida-timeline-nav-btn"
-        }).onclick = () => {
-            if (!this.isCalendarExpanded) {
-                this.shiftSelectedDay(-1);
-                return;
-            }
-            this.displayMonth--;
-            if (this.displayMonth < 0) {
-                this.displayMonth = 11;
-                this.displayYear--;
-            }
-            const currentDay = this.selectedDate ? this.selectedDate.getDate() : 1;
-            let newDate = new Date(this.displayYear, this.displayMonth, currentDay);
-            if (isNaN(newDate.getTime()) || newDate.getMonth() !== this.displayMonth) {
-                newDate = new Date(this.displayYear, this.displayMonth, 1);
-            }
-            this.selectedDate = newDate;
-            this.renderTimelineView();
-        };
-
-        nav.createDiv("dida-timeline-month-display").setText(
-            formatYearMonth(this.displayYear, this.displayMonth, this.plugin.getUiLanguage())
-        );
-
-        nav.createEl("button", {
-            text: ">",
-            cls: "dida-timeline-nav-btn"
-        }).onclick = () => {
-            if (!this.isCalendarExpanded) {
-                this.shiftSelectedDay(1);
-                return;
-            }
-            this.displayMonth++;
-            if (this.displayMonth > 11) {
-                this.displayMonth = 0;
-                this.displayYear++;
-            }
-            const currentDay = this.selectedDate ? this.selectedDate.getDate() : 1;
-            let newDate = new Date(this.displayYear, this.displayMonth, currentDay);
-            if (isNaN(newDate.getTime()) || newDate.getMonth() !== this.displayMonth) {
-                newDate = new Date(this.displayYear, this.displayMonth, 1);
-            }
-            this.selectedDate = newDate;
-            this.renderTimelineView();
-        };
-
-        nav.createEl("button", {
-            text: this.isCalendarExpanded ? "\u6536\u8d77" : "\u5c55\u5f00",
-            cls: "dida-timeline-expand-btn"
-        }).onclick = () => {
-            this.isCalendarExpanded = !this.isCalendarExpanded;
-            this.renderTimelineView();
-        };
-
-        const weekHeader = selector.createDiv("dida-timeline-week-header");
-        ["\u65e5", "\u4e00", "\u4e8c", "\u4e09", "\u56db", "\u4e94", "\u516d"].forEach(d => {
-            weekHeader.createEl("span", {
-                text: d,
-                cls: "dida-timeline-week-day"
-            });
-        });
-
-        const datePicker = selector.createDiv("dida-timeline-date-picker");
-        this.renderDatePicker(datePicker);
-    }
-
-    renderDatePicker(container: HTMLElement) {
-        const today = new Date();
-        const selected = this.selectedDate;
-
-        if (this.isCalendarExpanded) {
-            this.renderFullMonth(container, today, selected);
-        } else {
-            this.renderCurrentWeek(container, today, selected);
-        }
-    }
-
-    renderFullMonth(container: HTMLElement, today: Date, selected: Date) {
-        const firstDay = new Date(this.displayYear, this.displayMonth, 1);
-        const lastDay = new Date(this.displayYear, this.displayMonth + 1, 0);
-
-        const start = new Date(firstDay);
-        start.setDate(start.getDate() - firstDay.getDay()); // Start from Sunday
-
-        const end = new Date(lastDay);
-        end.setDate(end.getDate() + (6 - lastDay.getDay())); // End on Saturday
-
-        // Calculate weeks needed
-        const diffDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-        const weeks = Math.ceil(diffDays / 7);
-
-        for (let w = 0; w < weeks; w++) {
-            for (let d = 0; d < 7; d++) {
-                const date = new Date(start);
-                date.setDate(start.getDate() + (w * 7) + d);
-                this.createDateItem(container, date, today, selected);
-            }
-        }
-    }
-
-    renderCurrentWeek(container: HTMLElement, today: Date, selected: Date) {
-        const start = new Date(selected);
-        start.setDate(selected.getDate() - selected.getDay());
-
-        for (let i = 0; i < 7; i++) {
-            const date = new Date(start);
-            date.setDate(start.getDate() + i);
-            this.createDateItem(container, date, today, selected);
-        }
-    }
-
-    createDateItem(container: HTMLElement, date: Date, today: Date, selected: Date) {
-        const item = container.createDiv("dida-timeline-date-item");
-        item.createEl("span", {
-            text: date.getDate().toString(),
-            cls: "dida-timeline-date-number"
-        });
-
-        const tasks = this.getTasksForDate(date);
-        const totalCount = tasks.length;
-
-        const completed = tasks.filter(t => t.status === 2 || (t.completedTime && String(t.completedTime).trim() !== ""));
-        const incomplete = tasks.filter(t => !completed.includes(t));
-
-        const pendingCount = incomplete.length;
-        const doneCount = completed.length;
-
-        if (totalCount > 0) {
-            const countDiv = item.createDiv("dida-timeline-task-count");
-
-            const maxDots = 10;
-            if (totalCount > maxDots) {
-                countDiv.createEl("span", {
-                    text: "+" + totalCount,
-                    cls: "dida-timeline-task-more"
-                });
-            } else {
-                const rows = Math.ceil(Math.min(totalCount, maxDots) / 5);
-                let p = Math.min(pendingCount, maxDots);
-                let d = Math.min(doneCount, Math.max(0, maxDots - p));
-
-                for (let r = 0; r < rows; r++) {
-                    const rowDiv = countDiv.createDiv("dida-timeline-task-dots-row");
-
-                    const start = r * 5;
-                    const end = Math.min(start + 5, Math.min(totalCount, maxDots));
-
-                    for (let k = start; k < end; k++) {
-                        let cls = "dida-timeline-task-dot";
-                        let isDone = false;
-
-                        if (p > 0) {
-                            p--;
-                        } else if (d > 0) {
-                            d--;
-                            cls += " dida-timeline-task-dot-completed";
-                            isDone = true;
-                        }
-
-                        const dot = rowDiv.createEl("span", { text: "•", cls: cls });
-                        if (isDone) dot.setAttribute("aria-label", this.plugin.t("timeline.completedDot"));
-                    }
-                }
-            }
-            countDiv.setAttribute("aria-label", this.plugin.t("timeline.taskCount", { count: totalCount }));
-        }
-
-        if (this.isCalendarExpanded && date.getMonth() !== this.displayMonth) {
-            item.addClass("dida-timeline-other-month");
-        }
-
-        if (date.toDateString() === today.toDateString()) {
-            item.addClass("dida-timeline-today");
-        }
-
-        if (date.toDateString() === selected.toDateString()) {
-            item.addClass("dida-timeline-selected");
-        }
-
-        item.onclick = () => {
-            this.selectedDate = date;
-            this.renderTimelineView();
-        };
-    }
-
     getTasksForDate(date: Date): DidaTask[] {
         const tasks = this.plugin.settings.tasks || [];
         const target = new Date(date);
         target.setHours(0, 0, 0, 0);
 
-        // 最近事项视图按设计始终显示已完成任务，不受“在日历中显示已完成任务”开关影响；
+        // 日程视图按设计始终显示已完成任务，不受“在日历中显示已完成任务”开关影响；
         // 该开关只作用于日历（日/周/月/年）和时间段视图。
         return tasks.filter(t => {
             if (isTaskAbandoned(t)) return false;
@@ -385,30 +202,6 @@ export class TimelineViewModal {
             // 跨天时间段在区间内的每一天都出现。
             return target.getTime() >= from && target.getTime() <= to;
         });
-    }
-
-    /** 列表行日期：跨天显示「M/D–M/D」，否则显示截止日。 */
-    private formatScheduleDateLabel(task: DidaTask): string {
-        const dueValue = task.dueDate || task.startDate;
-        if (!dueValue) return "";
-        const due = new Date(dueValue);
-        if (Number.isNaN(due.getTime())) return "";
-        const startValue = task.startDate;
-        if (startValue) {
-            const start = new Date(startValue);
-            if (!Number.isNaN(start.getTime()) && start.toDateString() !== due.toDateString()) {
-                return `${start.getMonth() + 1}/${start.getDate()}–${due.getMonth() + 1}/${due.getDate()}`;
-            }
-        }
-        return `${due.getMonth() + 1}/${due.getDate()}`;
-    }
-
-    renderTimelineTasks(container: HTMLElement) {
-        const timelineContainer = container.querySelector<HTMLElement>(".dida-timeline-container")
-            || container.createDiv("dida-timeline-container");
-        const list = timelineContainer.querySelector<HTMLElement>(".dida-timeline-task-list")
-            || timelineContainer.createDiv("dida-timeline-task-list");
-        this.renderTimelineTaskList(list);
     }
 
     isAllDayTask(task: DidaTask): boolean {
@@ -445,61 +238,244 @@ export class TimelineViewModal {
         return { section, list };
     }
 
-    private renderTimelineTaskList(list: HTMLElement): void {
+    private collectAgendaDays(): { date: Date; key: string; tasks: DidaTask[] }[] {
+        const days = new Map<string, { date: Date; key: string; tasks: DidaTask[] }>();
+        const ensureDay = (date: Date) => {
+            const dayStart = new Date(date);
+            dayStart.setHours(0, 0, 0, 0);
+            const key = getCalendarDateKey(dayStart);
+            let entry = days.get(key);
+            if (!entry) {
+                entry = { date: dayStart, key, tasks: [] };
+                days.set(key, entry);
+            }
+            return entry;
+        };
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        ensureDay(today);
+
+        const tasks = this.plugin.settings.tasks || [];
+        tasks.forEach(task => {
+            if (isTaskAbandoned(task)) return;
+            const startValue = task.startDate || task.dueDate;
+            const dueValue = task.dueDate || task.startDate;
+            if (!startValue || !dueValue) return;
+            const start = new Date(startValue);
+            const due = new Date(dueValue);
+            if (Number.isNaN(start.getTime()) || Number.isNaN(due.getTime())) return;
+            start.setHours(0, 0, 0, 0);
+            due.setHours(0, 0, 0, 0);
+            const from = Math.min(start.getTime(), due.getTime());
+            const to = Math.max(start.getTime(), due.getTime());
+            const cursor = new Date(from);
+            cursor.setHours(0, 0, 0, 0);
+            let guard = 0;
+            while (cursor.getTime() <= to && guard < 3660) {
+                ensureDay(cursor).tasks.push(task);
+                cursor.setDate(cursor.getDate() + 1);
+                guard++;
+            }
+        });
+
+        return Array.from(days.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
+    }
+
+    private sortAgendaTasks(tasks: DidaTask[], date: Date): DidaTask[] {
+        return tasks.slice().sort((a, b) => {
+            const aAllDay = this.isAllDayTask(a);
+            const bAllDay = this.isAllDayTask(b);
+            if (aAllDay !== bAllDay) return aAllDay ? -1 : 1;
+            if (!aAllDay) {
+                const aTime = this.getAgendaTaskTimeInfo(a, date).sortMs;
+                const bTime = this.getAgendaTaskTimeInfo(b, date).sortMs;
+                if (aTime !== bTime) return aTime - bTime;
+            }
+            return 0;
+        });
+    }
+
+    private getAgendaTaskTimeInfo(task: DidaTask, date: Date): {
+        allDay: boolean;
+        point: boolean;
+        railLabel: string;
+        rangeLabel: string;
+        sortMs: number;
+    } {
+        const language = this.plugin.getUiLanguage();
+        const locale = resolveUiLocale(language);
+        const allDayLabel = this.plugin.t("schedule.allDay");
+        const dayStart = new Date(date);
+        dayStart.setHours(0, 0, 0, 0);
+        const dayEnd = new Date(dayStart);
+        dayEnd.setDate(dayEnd.getDate() + 1);
+        if (this.isAllDayTask(task)) {
+            return { allDay: true, point: false, railLabel: allDayLabel, rangeLabel: allDayLabel, sortMs: dayStart.getTime() };
+        }
+
+        const rawStart = task.startDate ? new Date(task.startDate) : null;
+        const rawDue = task.dueDate ? new Date(task.dueDate) : null;
+        const validStart = rawStart && !Number.isNaN(rawStart.getTime()) ? rawStart : null;
+        const validDue = rawDue && !Number.isNaN(rawDue.getTime()) ? rawDue : null;
+        const refDue = validDue || validStart;
+        if (!refDue) {
+            return { allDay: true, point: false, railLabel: allDayLabel, rangeLabel: allDayLabel, sortMs: dayStart.getTime() };
+        }
+        const formatClock = (value: Date, endOfDay = false) => {
+            if (endOfDay) return "24:00";
+            return value.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+        };
+        const isRange = !!validStart && !!validDue && validStart.getTime() < validDue.getTime();
+        if (!isRange) {
+            const label = formatClock(refDue);
+            return { allDay: false, point: true, railLabel: label, rangeLabel: label, sortMs: refDue.getTime() };
+        }
+
+        const clippedStartMs = Math.max(validStart!.getTime(), dayStart.getTime());
+        const clippedEndMs = Math.min(validDue!.getTime(), dayEnd.getTime());
+        if (clippedEndMs <= clippedStartMs) {
+            const label = formatClock(refDue);
+            return { allDay: false, point: true, railLabel: label, rangeLabel: label, sortMs: refDue.getTime() };
+        }
+        const startLabel = formatClock(new Date(clippedStartMs));
+        const endIsDayEnd = clippedEndMs >= dayEnd.getTime();
+        const endLabel = formatClock(new Date(clippedEndMs), endIsDayEnd);
+        return {
+            allDay: false,
+            point: false,
+            railLabel: startLabel,
+            rangeLabel: `${startLabel}–${endLabel}`,
+            sortMs: clippedStartMs
+        };
+    }
+
+    private getAgendaTaskPaint(task: DidaTask): CalendarTaskPaint {
+        try {
+            const pluginAny = this.plugin as any;
+            const taskView = typeof pluginAny.getTaskViewSafely === "function"
+                ? pluginAny.getTaskViewSafely()
+                : null;
+            if (taskView && typeof taskView.getTaskPaint === "function") {
+                return taskView.getTaskPaint(task);
+            }
+        } catch (e) { }
+        const settings: any = this.plugin.settings || {};
+        const pluginAny = this.plugin as any;
+        return getCalendarTaskPaint(task, settings.calendarColorMode, {
+            catalog: settings.tagCatalog || [],
+            getProjectColor: (item) => {
+                try {
+                    const info = typeof pluginAny.resolveTaskProjectInfo === "function"
+                        ? pluginAny.resolveTaskProjectInfo(item as DidaTask)
+                        : null;
+                    return typeof pluginAny.getProjectColor === "function"
+                        ? pluginAny.getProjectColor(info?.id, info?.name)
+                        : null;
+                } catch (e) {
+                    return null;
+                }
+            }
+        });
+    }
+
+    private renderAgendaList(list: HTMLElement): void {
         const existing = this.collectKeyedChildren(list);
         const entries: KeyedNodeEntry[] = [];
-        const tasks = this.getTasksForDate(this.selectedDate);
-        const allDayTasks = tasks.filter(t => this.isAllDayTask(t));
-        const timeTasks = tasks.filter(t => !this.isAllDayTask(t))
-            .sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
-
-        if (allDayTasks.length > 0) {
-            const { section, list: inner } = this.buildKeyedSection(
-                existing, "timeline-section", "all-day",
-                "dida-timeline-all-day-section", "dida-timeline-all-day-tasks"
-            );
-            this.renderTimelineRows(inner, allDayTasks, "all-day");
-            entries.push({ key: "all-day", kind: "timeline-section", element: section });
-        }
-        if (timeTasks.length > 0) {
-            const { section, list: inner } = this.buildKeyedSection(
-                existing, "timeline-section", "time",
-                "dida-timeline-time-section", "dida-timeline-time-tasks"
-            );
-            this.renderTimelineRows(inner, timeTasks, "time");
-            entries.push({ key: "time", kind: "timeline-section", element: section });
-        }
-        if (tasks.length === 0) {
-            let emptyEl = existing.get("timeline-empty::state");
-            if (!emptyEl) {
-                emptyEl = document.createElement("div");
-                existing.set("timeline-empty::state", emptyEl);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayKey = getCalendarDateKey(today);
+        const language = this.plugin.getUiLanguage();
+        this.collectAgendaDays().forEach((day) => {
+            const composite = `day::${day.key}`;
+            let dayEl = existing.get(composite);
+            if (!dayEl) {
+                dayEl = document.createElement("div");
+                existing.set(composite, dayEl);
             }
-            emptyEl.className = "dida-timeline-empty-state";
-            emptyEl.empty();
-            emptyEl.createEl("p", { text: this.plugin.t("timeline.noTasksToday") });
-            entries.push({ key: "state", kind: "timeline-empty", element: emptyEl });
-        }
+            this.renderAgendaDay(dayEl, day, today, todayKey, language);
+            entries.push({ key: day.key, kind: "day", element: dayEl });
+        });
         reconcileKeyedChildren(list, entries);
     }
 
-    private buildTimelineRowSignature(task: DidaTask, kind: "all-day" | "time"): string {
-        const dateKey = this.selectedDate ? this.selectedDate.toDateString() : "";
-        const selectedMs = this.selectedDate ? new Date(this.selectedDate).setHours(0, 0, 0, 0) : 0;
+    private renderAgendaDay(
+        dayEl: HTMLElement,
+        day: { date: Date; key: string; tasks: DidaTask[] },
+        today: Date,
+        todayKey: string,
+        language: ReturnType<DidaFocusPlugin["getUiLanguage"]>
+    ): void {
+        dayEl.className = "dida-agenda-day";
+        dayEl.setAttribute("data-agenda-date-key", day.key);
+        dayEl.classList.toggle("is-today", day.key === todayKey);
+
+        let header = dayEl.querySelector<HTMLElement>(".dida-agenda-day-header");
+        if (!header) header = dayEl.createDiv("dida-agenda-day-header");
+        header.empty();
+        header.createEl("span", {
+            cls: "dida-agenda-day-number",
+            text: String(day.date.getDate())
+        });
+        header.createEl("span", {
+            cls: "dida-agenda-day-weekday",
+            text: formatWeekdayShort(day.date, language)
+        });
+        if (day.date.getFullYear() !== today.getFullYear() || day.date.getMonth() !== today.getMonth()) {
+            const monthText = formatMonthShort(day.date.getMonth(), language);
+            header.createEl("span", {
+                cls: "dida-agenda-day-month",
+                text: day.date.getFullYear() !== today.getFullYear()
+                    ? `${day.date.getFullYear()} ${monthText}`
+                    : monthText
+            });
+        }
+
+        let body = dayEl.querySelector<HTMLElement>(".dida-agenda-day-body");
+        if (!body) body = dayEl.createDiv("dida-agenda-day-body");
+        let tasksEl = body.querySelector<HTMLElement>(".dida-agenda-day-tasks");
+        if (!tasksEl) tasksEl = body.createDiv("dida-agenda-day-tasks");
+
+        const sorted = this.sortAgendaTasks(day.tasks, day.date);
+        if (sorted.length === 0) {
+            this.renderAgendaEmpty(tasksEl);
+            return;
+        }
+        this.renderAgendaRows(tasksEl, sorted, day.date);
+    }
+
+    private renderAgendaEmpty(container: HTMLElement): void {
+        const existing = this.collectKeyedChildren(container);
+        let emptyEl = existing.get("agenda-empty::state");
+        if (!emptyEl) {
+            emptyEl = document.createElement("div");
+            existing.set("agenda-empty::state", emptyEl);
+        }
+        emptyEl.className = "dida-agenda-empty-state";
+        emptyEl.empty();
+        emptyEl.createEl("p", { text: this.plugin.t("timeline.noTasksToday") });
+        reconcileKeyedChildren(container, [{ key: "state", kind: "agenda-empty", element: emptyEl }]);
+    }
+
+    private buildAgendaRowSignature(task: DidaTask, date: Date): string {
+        const dateKey = getCalendarDateKey(date);
         const pathLabel = getTaskPathLabel(task, this.plugin.settings.tasks || [], this.plugin.t("common.untitledTask"));
         const parentLabel = getTaskParentLabel(task, this.plugin.settings.tasks || [], this.plugin.t("common.untitledTask"));
+        const paint = this.getAgendaTaskPaint(task);
         return JSON.stringify([
             buildTaskSignature(task),
-            kind,
             dateKey,
-            selectedMs,
             pathLabel,
             parentLabel,
-            this.plugin.getUiLanguage()
+            this.plugin.getUiLanguage(),
+            paint.background,
+            paint.text,
+            paint.darkBackground,
+            paint.darkText,
+            paint.swatch
         ]);
     }
 
-    private renderTimelineRows(container: HTMLElement, tasks: DidaTask[], kind: "all-day" | "time"): void {
+    private renderAgendaRows(container: HTMLElement, tasks: DidaTask[], date: Date): void {
         const existing = this.collectKeyedChildren(container);
         const entries: KeyedNodeEntry[] = [];
         tasks.forEach((task) => {
@@ -510,9 +486,9 @@ export class TimelineViewModal {
                 item = document.createElement("div");
                 existing.set(composite, item);
             }
-            const signature = this.buildTimelineRowSignature(task, kind);
+            const signature = this.buildAgendaRowSignature(task, date);
             if (item.getAttribute("data-render-signature") !== signature) {
-                this.renderTimelineTaskRow(item, task, kind);
+                this.renderAgendaTaskRow(item, task, date);
                 item.setAttribute("data-render-signature", signature);
             }
             entries.push({ key: taskKey, kind: "row", element: item });
@@ -520,67 +496,71 @@ export class TimelineViewModal {
         reconcileKeyedChildren(container, entries);
     }
 
-    private renderTimelineTaskRow(item: HTMLElement, task: DidaTask, kind: "all-day" | "time"): void {
-        item.className = kind === "all-day"
-            ? "dida-timeline-task-item dida-timeline-all-day-task"
-            : "dida-timeline-task-item dida-timeline-time-task";
+    private renderAgendaTaskRow(item: HTMLElement, task: DidaTask, date: Date): void {
+        const timeInfo = this.getAgendaTaskTimeInfo(task, date);
+        const paint = this.getAgendaTaskPaint(task);
+        const completed = task.status === 2;
+        item.className = completed
+            ? "dida-timeline-task-item dida-agenda-row is-completed"
+            : "dida-timeline-task-item dida-agenda-row";
         item.empty();
         item.setAttribute("data-task-id", task.id);
         item.setAttribute("data-task-key", getDidaTaskTreeKey(task) || task.id);
-        if (task.status === 2) item.addClass("is-completed");
+        item.style.setProperty("--dida-agenda-card-bg", paint.background);
+        item.style.setProperty("--dida-agenda-card-text", paint.text);
+        item.style.setProperty("--dida-agenda-card-dark-bg", paint.darkBackground);
+        item.style.setProperty("--dida-agenda-card-dark-text", paint.darkText);
 
-        const elementContainer = item.createDiv("dida-timeline-element-container");
-        const timeLabel = elementContainer.createDiv("dida-timeline-time-label");
-        if (kind === "all-day") {
-            timeLabel.textContent = this.plugin.t("schedule.allDay");
-        } else {
-            const segment = getTimeGridTaskSegment(task, this.selectedDate, 0);
-            const dayStart = new Date(this.selectedDate);
-            dayStart.setHours(0, 0, 0, 0);
-            const labelMinutes = segment ? (isPointTimeGridTask(task) ? segment.end : segment.start) : 0;
-            const labelTime = new Date(dayStart.getTime() + labelMinutes * 60000);
-            timeLabel.textContent = labelTime.toLocaleTimeString(resolveUiLocale(this.plugin.getUiLanguage()), {
-                hour: "2-digit",
-                minute: "2-digit",
-                hour12: false
-            });
-        }
+        const timeCol = item.createDiv("dida-agenda-time");
+        timeCol.textContent = timeInfo.railLabel;
 
-        const titleStack = item.createDiv("dida-timeline-task-main");
-        const titleSpan = renderTaskTitleElement(titleStack, task, {
-            completedClass: "dida-timeline-task-completed",
-            titleClass: "dida-timeline-task-title",
-            clickable: true,
-            fallbackTitle: this.plugin.t("common.untitledTask"),
-            ariaLabel: getTaskPathLabel(task, this.plugin.settings.tasks || [], this.plugin.t("common.untitledTask")),
-            onClick: () => this.toggleTimelineTaskDetails(item, task)
-        });
+        const railCell = item.createDiv("dida-agenda-rail");
         const cb = createTaskCheckbox(task, {
             onChange: debounce(async (_checked, checkbox) => {
                 const idx = this.findTimelineTaskIndex(task);
                 if (idx !== -1) {
                     const pending = this.plugin.toggleTask(idx);
                     item.classList.toggle("is-completed", checkbox.checked);
-                    if (checkbox.checked) {
-                        titleSpan.classList.remove("dida-timeline-task-title");
-                        titleSpan.classList.add("dida-timeline-task-completed");
-                    } else {
-                        titleSpan.classList.remove("dida-timeline-task-completed");
-                        titleSpan.classList.add("dida-timeline-task-title");
-                    }
                     await pending;
                 }
             }, 200)
         });
-        elementContainer.appendChild(cb);
+        railCell.appendChild(cb);
+
+        const card = item.createDiv("dida-agenda-card");
+        if (paint.swatch) {
+            card.addClass("has-accent");
+            card.style.setProperty("--dida-agenda-card-accent", paint.swatch);
+        }
+        card.onclick = () => {
+            this.toggleTimelineTaskDetails(item, task);
+        };
+
+        const timeEl = card.createDiv("dida-agenda-card-time");
+        timeEl.textContent = timeInfo.rangeLabel;
+
+        const pathLabel = getTaskPathLabel(task, this.plugin.settings.tasks || [], this.plugin.t("common.untitledTask"));
+        renderTaskTitleElement(card, task, {
+            completedClass: "dida-agenda-card-title",
+            titleClass: "dida-agenda-card-title",
+            clickable: true,
+            fallbackTitle: this.plugin.t("common.untitledTask"),
+            ariaLabel: pathLabel
+        });
 
         const parentLabel = getTaskParentLabel(task, this.plugin.settings.tasks || [], this.plugin.t("common.untitledTask"));
         if (parentLabel) {
-            titleStack.createEl("span", {
-                cls: "dida-timeline-parent-label",
+            card.createEl("span", {
+                cls: "dida-agenda-parent-label",
                 text: `↳ ${parentLabel}`
             });
         }
+
+        let metaRow: HTMLElement | null = null;
+        const ensureMetaRow = (): HTMLElement => {
+            if (!metaRow) metaRow = card.createDiv("dida-agenda-card-meta");
+            return metaRow;
+        };
 
         if (task.repeatFlag && task.repeatFlag.trim() !== "") {
             const repeatText = translateRepeatFlag(task.repeatFlag, this.plugin.getUiLanguage());
@@ -589,17 +569,20 @@ export class TimelineViewModal {
                 rDiv.className = "dida-task-repeat-rule";
                 setTextWithIcon(rDiv, repeatText.label, repeatText.icon, { textFirst: true });
                 rDiv.addClass("dida-repeat-inline-meta");
-                item.appendChild(rDiv);
+                ensureMetaRow().appendChild(rDiv);
             }
         }
 
         const progress = getTaskCheckItemsProgress(task);
         if (progress.total > 0) {
-            const subSpan = item.createEl("span", { cls: "dida-subtask-count" });
+            const subSpan = ensureMetaRow().createEl("span", { cls: "dida-subtask-count" });
             setTextWithIcon(subSpan, `${progress.done}/${progress.total}`, "list-todo");
             subSpan.addClass("dida-task-count-base", "dida-task-count-sub");
             subSpan.setAttribute("aria-label", this.plugin.t("timeline.checkItemsHint"));
-            subSpan.onclick = () => this.toggleTimelineTaskDetails(item, task, "check-items-tab");
+            subSpan.onclick = (e) => {
+                e.stopPropagation();
+                this.toggleTimelineTaskDetails(item, task, "check-items-tab");
+            };
         }
 
         if (task.didaId) {
@@ -607,10 +590,9 @@ export class TimelineViewModal {
             const childTasks = allTasks.filter(t => t.parentId === task.didaId && !isTaskAbandoned(t));
             if (childTasks.length > 0) {
                 const completedChilds = childTasks.filter(t => t.status === 2).length;
-                const childSpan = item.createEl("span", { cls: "dida-child-task-count" });
+                const childSpan = ensureMetaRow().createEl("span", { cls: "dida-child-task-count" });
                 childSpan.addClass("dida-task-count-base", "dida-task-count-child", "dida-child-task-count-static");
                 childSpan.empty();
-                childSpan.addClass("dida-child-task-count-static");
                 const branchIcon = childSpan.createSpan({ cls: "dida-child-task-count-icon" });
                 setIconElement(branchIcon, "git-branch");
                 childSpan.createSpan({
@@ -621,34 +603,7 @@ export class TimelineViewModal {
             }
         }
 
-        const dateSpan = item.createEl("span", { cls: "dida-task-due-date" });
-        if (task.dueDate || task.startDate) {
-            try {
-                dateSpan.textContent = formatTaskCalendarDateLabel(task);
-                const state = getTaskRowDateState(task);
-                if (state === "overdue") dateSpan.classList.add("overdue");
-                else if (state === "today") dateSpan.classList.add("today");
-            } catch (e) {
-                dateSpan.textContent = "";
-            }
-        } else {
-            setIconElement(dateSpan, "calendar-x");
-            dateSpan.classList.add("no-date");
-        }
-        dateSpan.addClass("dida-clickable-date");
-        dateSpan.setAttribute("aria-label", this.plugin.t("timeline.setDueDate"));
-        dateSpan.onclick = (e) => {
-            e.stopPropagation();
-            const idx = this.findTimelineTaskIndex(task);
-            if (idx !== -1) {
-                const date = task.startDate || task.dueDate || this.selectedDate;
-                new DatePickerModal(this.app, date as any, async (value) => {
-                    await this.updateTimelineTaskSchedule(idx, value);
-                }, e.currentTarget as HTMLElement, this.plugin, idx).open();
-            }
-        };
-
-        const delBtn = item.createEl("button", { cls: "dida-task-delete" });
+        const delBtn = card.createEl("button", { cls: "dida-task-delete dida-agenda-delete" });
         setIconElement(delBtn, "x");
         delBtn.onclick = (e) => {
             e.stopPropagation();

@@ -677,11 +677,11 @@
     display: block;
     min-width: 0;
     max-width: 100%;
-    color: var(--text-muted);
+    color: inherit;
     font-size: 11px;
     font-weight: 500;
     line-height: 1.2;
-    opacity: 0.82;
+    opacity: 0.65;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1012,12 +1012,14 @@
 
 .dida-time-block-week-day {
     display: flex;
+    flex: 1 1 0;
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
     border-radius: var(--dida-radius-md);
     cursor: pointer;
-    min-width: 25px;
+    min-width: 0;
+    padding: 2px 0;
     box-sizing: border-box;
     transition: background-color 0.15s ease;
 }
@@ -1034,9 +1036,41 @@
 }
 
 .dida-time-block-date {
-    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 21px;
+    height: 21px;
+    padding: 0;
+    border-radius: var(--dida-radius-round);
+    font-size: 11px;
     font-weight: 600;
-    line-height: 1.1;
+    line-height: 1;
+    box-sizing: border-box;
+}
+
+/* 日期选择条里的任务数量指示器略压缩高度/字号，给日期圆留空间但保持可读 */
+.dida-time-block-week-day .dida-timeline-task-count {
+    margin-top: 2px;
+    gap: 1px;
+    min-height: 8px;
+    font-size: 10px;
+    line-height: 1;
+}
+
+.dida-time-block-week-day .dida-timeline-task-dots-row {
+    gap: 1px;
+}
+
+.dida-time-block-week-day .dida-timeline-task-dot {
+    font-size: 11px;
+    line-height: 1;
+}
+
+.dida-time-block-week-day .dida-timeline-task-more {
+    margin-left: 0;
+    font-size: 10px;
+    line-height: 1;
 }
 
 .dida-time-block-week-day.is-selected {
@@ -1115,15 +1149,17 @@
     padding: var(--dida-space-4) var(--dida-space-8);
     border-radius: 7px;
     margin-bottom: 0;
-    color: var(--text-normal);
+    background-color: var(--dida-time-block-bg, var(--background-secondary));
+    color: var(--dida-time-block-text, var(--text-normal));
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
 }
 
 .theme-dark .dida-time-block-all-day {
     border-left-color: rgb(255 255 255 / 22%);
 
-    box-shadow: inset 0 0 0 1000px rgb(0 0 0 / 60%);
-    color: var(--text-normal);
+    background-color: var(--dida-time-block-dark-bg, var(--background-secondary, #242424));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+    color: var(--dida-time-block-dark-text, var(--text-normal));
 }
 
 .dida-time-block-all-day.dragging {
@@ -1168,7 +1204,7 @@
 
 .dida-time-block-hour {
     position: relative;
-    height: var(--dida-hour-height, 80px);
+    height: var(--dida-hour-height, 92px);
 }
 
 .dida-time-block-hour:last-child {
@@ -1205,41 +1241,89 @@
 }
 
 .theme-dark .dida-time-block-task {
-    box-shadow: inset 0 0 0 1000px rgb(0 0 0 / 60%);
+    background-color: var(--dida-time-block-dark-bg, var(--background-secondary, #242424));
+    color: var(--dida-time-block-dark-text, var(--text-normal));
 }
 
 .dida-time-block-task-content {
     display: flex;
-    align-items: flex-end;
+    align-items: stretch;
+    flex: 1;
+    min-height: 0;
 }
 
 .dida-time-block-task-content input[type="checkbox"] {
     pointer-events: auto;
     cursor: pointer;
-    margin-top: var(--dida-space-2);
+    align-self: flex-start;
+    margin-top: 0;
     width: 15px;
     height: 15px;
+}
+
+.dida-time-block-task:not(.dida-time-block-temp) .dida-time-block-task-content input[type="checkbox"] {
+    flex: 0 0 auto;
+    margin-right: 8px;
+}
+
+.dida-time-block-task.is-point-time .dida-time-block-task-content {
+    flex: 0 0 auto;
 }
 
 .dida-time-block-task-text {
     flex: 1;
     min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dida-time-block-task-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px var(--dida-space-4);
+    margin-top: 2px;
+    min-width: 0;
+}
+
+.dida-time-block-task-meta:empty {
+    display: none;
 }
 
 .dida-time-block-task-time {
-    font-size: 10px;
-    opacity: 0.8;
+    font-size: 11px;
+    line-height: 1.2;
+    color: inherit;
+    opacity: 0.68;
     cursor: pointer;
 }
 
+.dida-time-block-task.is-point-time .dida-time-block-task-time {
+    display: none;
+}
+
 .dida-time-block-task-title {
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
     pointer-events: auto;
     white-space: normal;
     word-break: break-all;
-    padding-top: 3px;
-    color: rgb(76, 79, 105);
+    padding-top: 0;
+}
+
+.dida-time-block-task-desc {
+    flex: 1 1 0;
+    min-height: 0;
+    margin-top: 4px;
+    font-size: 10px;
+    line-height: 1.35;
+    color: inherit;
+    opacity: 0.62;
+    white-space: pre-line;
+    word-break: break-word;
+    overflow: hidden;
 }
 
 /* 时间块任务内的删除按钮：右上角悬浮显示 */
@@ -1262,11 +1346,11 @@
 }
 
 .theme-dark .dida-time-block-task-title {
-    color: rgb(170 170 170);
+    color: inherit;
 }
 
 .theme-dark .dida-time-block-task-time {
-    color: #bf76bf;
+    color: inherit;
 }
 
 .dida-time-block-task-title:focus {
@@ -1344,15 +1428,25 @@
     border-radius: 5px;
     background: rgb(255 255 255 / 28%);
     backdrop-filter: blur(6px);
+}
 
-    font-size: 11px;
-    padding: 3px 7px;
-    line-height: 1;
+.theme-dark .dida-time-block-all-day .dida-task-due-date {
+    color: inherit;
+    opacity: 0.82;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    backdrop-filter: none;
 }
 
 .dida-time-block-all-day .dida-time-block-child-count {
     font-size: 11px;
     min-height: 20px;
+}
+
+.theme-dark .dida-time-block-all-day .dida-time-block-child-count,
+.theme-dark .dida-time-block-task .dida-time-block-child-count {
+    --dida-child-task-count-color: currentColor;
+    --dida-child-task-count-hover: currentColor;
+    --dida-child-task-count-bg: currentColor;
 }
 
 /* ── 时间段视图：复选框按优先级着色，并保证在彩色底上有足够对比度 ─────────── */
@@ -1503,16 +1597,10 @@
     outline-offset: 1px;
 }
 
-/* 时间段视图日视图：当前选中的日期加蓝色圆形背景，增强辨识度 */
+/* 时间段视图日视图：当前选中的日期使用主题强调色圆形背景，增强辨识度 */
 .dida-time-block-week-day.is-selected .dida-time-block-date {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    border-radius: var(--dida-radius-round);
-    background: var(--dida-color-accent-blue);
-    color: #fff;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
 }
 
 /* 周/月视图的网格被 flex:1 与 1fr 行高一路拉伸填满整页，
@@ -2861,15 +2949,24 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
     cursor: move;
     overflow: hidden;
     z-index: 10;
-    color: purple;
+    background-color: var(--dida-time-block-bg, var(--background-secondary));
+    color: var(--dida-time-block-text, var(--text-normal));
     /* 具体背景色由不同列的选择器控制，移除左右外边距避免横向滚动 */
     transition: z-index 0s, height 0.2s ease, box-shadow 0.2s ease;
+    display: flex;
+    flex-direction: column;
+    container-type: inline-size;
+    container-name: dida-time-block;
     min-height: max-content;
     /* Ensure minimum height for visibility */
 
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
+}
+
+.dida-time-block-task:not(.dida-time-block-temp):not(.is-point-time) {
+    min-height: 0;
 }
 
 .dida-time-block-task .dida-time-block-task-title:focus {
@@ -2914,13 +3011,13 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
     text-align: left;
     min-width: 0;
     max-width: none;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 550;
     line-height: 1.35;
 
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.35;
-    font-weight: 600;
+    font-weight: 550;
 
     -webkit-user-select: none !important;
     user-select: none !important;
@@ -2930,8 +3027,8 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
     text-align: left;
     min-width: 0;
     max-width: none;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 550;
     line-height: 1.35;
 
     font-size: 13px;
@@ -3032,7 +3129,7 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
     transition: none;
 }
 
-/* 时间块标题最多显示 3 行（含 hover 态；hover 规则原本把 overflow 设成 visible，
+/* 时间块标题最多显示 2 行（含 hover 态；hover 规则原本把 overflow 设成 visible，
 必须用同等优先级的后置规则压过）。 */
 .dida-time-block-task:hover .dida-time-block-task-title {
     white-space: normal;
@@ -3040,8 +3137,8 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
 
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
     white-space: normal;
     word-break: break-all;
@@ -3050,7 +3147,7 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
 /* 手机上任务标题未编辑时禁止长按选字：否则系统长按（约 500ms）会选字震动并把
 手势从拖拽里抢走（表现为偶尔触发不了拖拽、仿佛震了两次）。点进编辑态后
 恢复可选中，手机改任务名不受影响。 */
-/* 时间块标题最多显示 3 行（含 hover 态；hover 规则原本把 overflow 设成 visible，
+/* 时间块标题最多显示 2 行（含 hover 态；hover 规则原本把 overflow 设成 visible，
 必须用同等优先级的后置规则压过）。 */
 .dida-time-block-task .dida-time-block-task-title {
     -webkit-user-select: none;
@@ -3058,8 +3155,8 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
 
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
     white-space: normal;
     word-break: break-all;
@@ -3088,6 +3185,14 @@ z-index 压在任务详情浮层（900）之下，避免拖动时压在打开着
 .dida-time-block-task 的 height 0.2s 过渡会让边界滞后于光标。 */
 .dida-time-block-task.dida-time-block-temp {
     transition: none;
+}
+
+.dida-time-block-task.dida-time-block-temp .dida-time-block-task-content {
+    flex: 0 0 auto;
+}
+
+.dida-time-block-task.is-point-time .dida-time-block-task-meta {
+    margin-top: 0;
 }
 
 /* 未命名草稿块的标题区也允许拖动，给出 move 光标提示。 */
@@ -3460,14 +3565,13 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
 }
 
 .dida-week-time-column .dida-time-block-task-content {
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 1px var(--dida-space-2);
+    align-items: stretch;
+    gap: 0 var(--dida-space-2);
 }
 
 .dida-week-time-column .dida-time-block-task-content input[type="checkbox"] {
-    width: 12px !important;
-    height: 12px !important;
+    width: var(--dida-week-task-checkbox-size, 12px) !important;
+    height: var(--dida-week-task-checkbox-size, 12px) !important;
     margin: 0 !important;
     flex: 0 0 auto;
 }
@@ -3482,10 +3586,22 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
 }
 
 .dida-week-time-column .dida-time-block-task-title {
-    padding-top: 2px;
+    padding-top: 1px;
     font-size: 10px;
-    line-height: 1.25;
+    line-height: 1.3;
     word-break: break-word;
+}
+
+.dida-week-time-column .dida-time-block-task-meta {
+    margin-top: 0;
+    gap: 0 var(--dida-space-2);
+}
+
+.dida-week-time-column .dida-time-block-task-desc {
+    margin-top: 1px;
+    font-size: 9px;
+    line-height: 1.2;
+    white-space: normal;
 }
 
 .dida-week-time-column .dida-time-block-task .dida-task-delete {
@@ -4491,4 +4607,53 @@ body.is-phone.is-floating-nav .dida-overflow-popover.is-mobile-sheet {
 
 .dida-time-block-task.dida-time-block-temp .dida-time-block-draft-priority.is-priority-none {
     color: var(--text-muted);
+}
+
+
+/* ---- 窄列任务块降级（侧边栏周视图等）：隐藏时间/简介/徽标，复选框与单行标题同行 ---- */
+.dida-time-block-task .dida-time-block-task-content {
+    min-width: 0;
+}
+
+@container dida-time-block (max-width: 88px) {
+    .dida-time-block-task .dida-time-block-task-content {
+        align-items: flex-start;
+    }
+
+    .dida-time-block-task .dida-time-block-task-content input[type="checkbox"] {
+        align-self: flex-start;
+        margin-top: 0;
+        transform: translateY(1px);
+        --dida-week-task-checkbox-size: 10px;
+    }
+
+    .dida-time-block-task:not(.dida-time-block-temp) .dida-time-block-task-content input[type="checkbox"] {
+        margin-right: 4px;
+    }
+
+    .dida-time-block-task .dida-time-block-task-text {
+        justify-content: flex-start;
+        min-height: 0;
+    }
+
+    .dida-time-block-task .dida-time-block-task-title,
+    .dida-time-block-task:hover .dida-time-block-task-title,
+    .dida-week-time-column .dida-time-block-task .dida-time-block-task-title {
+        display: block;
+        -webkit-line-clamp: unset;
+        line-clamp: unset;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        word-break: normal;
+        font-size: 9.5px;
+        line-height: 1.3;
+        padding-top: 0;
+    }
+
+    .dida-time-block-task .dida-time-block-task-meta,
+    .dida-time-block-task .dida-time-block-task-desc,
+    .dida-time-block-task .dida-time-block-parent-label {
+        display: none;
+    }
 }

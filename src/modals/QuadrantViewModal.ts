@@ -1,6 +1,6 @@
 import { App } from "obsidian";
 import DidaFocusPlugin from "../main";
-import { formatMonthDay, MessageKey } from "../i18n";
+import { MessageKey, MessageParams } from "../i18n";
 import { resolveTaskIndex } from "../taskIndex";
 import { isTaskAbandoned } from "../taskStatus";
 import { getTaskDateFilterTabOptions, TaskDateFilterValue, taskMatchesDateFilter } from "../taskDateFilter";
@@ -8,13 +8,18 @@ import { DidaTask, INBOX_PROJECT_NAME } from "../types";
 import { setIconElement, setTextWithIcon } from "../utils";
 import { TaskScheduleValue } from "../taskSchedule";
 import { TaskDetailsPanel, TaskDetailsPopup } from "../views/TaskDetailsPanel";
+import { TaskContextMenu, TaskContextMenuHost } from "../views/TaskContextMenu";
+import { TaskSelectionController } from "../views/TaskSelectionController";
+import { PomodoroController } from "../views/PomodoroController";
+import { duplicateTaskFromHost } from "../views/taskDuplicate";
+import { openAddTaskModal } from "./addTaskModalHost";
 import { TaskStore, TaskStoreDelta, buildTaskSignature } from "../taskStore";
 import { renderTaskTagChips } from "../taskCardRenderer";
 import { createTaskCheckbox, renderTaskTitleElement } from "../taskPresenter";
 import { KeyedNodeEntry, reconcileKeyedChildren } from "../domReconciler";
 import { getDidaTaskTreeKey } from "../taskTree";
-import { getTaskDateSpan, getTaskRowDateState, getTaskPriorityBucket, sortTasksForQuadrant } from "../taskViewModel";
-import { updateTaskPriorityFromHost, updateTaskScheduleFromHost } from "../taskHostActions";
+import { formatTaskRowScheduleLabel, getTaskRowDateState, getTaskPriorityBucket, sortTasksForQuadrant } from "../taskViewModel";
+import { applyTaskScheduleValueToTask, updateTaskPriorityFromHost, updateTaskScheduleFromHost } from "../taskHostActions";
 
 type QuadrantDefinition = {
     key: "q1" | "q2" | "q3" | "q4";
@@ -39,6 +44,9 @@ export class QuadrantViewModal {
     private taskDetailsPopup: TaskDetailsPopup | null = null;
     private taskDetailsTask: DidaTask | null = null;
     private taskDetailsTab = "task-tab";
+    private contextMenu: TaskContextMenu | null = null;
+    private selection: TaskSelectionController;
+    private pomodoro: PomodoroController;
     /** 按日期筛选，取值与任务列表的快捷筛选一致（空 = 不限）。 */
     private dateFilter: TaskDateFilterValue = "";
     private storeUnsubscribe: (() => void) | null = null;
@@ -60,6 +68,27 @@ export class QuadrantViewModal {
         this.app = app;
         this.plugin = plugin;
         this.handleKeydown = this.handleKeydown.bind(this);
+        const taskView = plugin.getTaskViewSafely();
+        this.pomodoro = taskView?.pomodoro ?? new PomodoroController({
+            app,
+            plugin,
+            t: (key, params) => plugin.t(key, params),
+            getLanguage: () => plugin.getUiLanguage()
+        });
+        this.selection = new TaskSelectionController({
+            plugin: this.plugin,
+            app,
+            getContainerEl: () => this.contentEl || this.windowElement || document.body,
+            t: (key, params) => this.plugin.t(key, params),
+            renderTaskList: () => this.render(),
+            buildTaskKeyMap: () => this.buildTaskKeyMap(),
+            resolveTaskOriginalIndex: (task) => this.resolveIndex(task),
+            applyTaskScheduleValue: (task, value) => applyTaskScheduleValueToTask(this.plugin, task, value),
+            updateNativeTaskDueDatesBatch: (tasks) => this.updateNativeTaskDueDatesBatch(tasks),
+            setTaskPriority: (index, priority) => this.setTaskPriority(index, priority),
+            closeTaskContextMenu: () => this.closeTaskContextMenu(),
+            supportsSelectionBar: () => false
+        });
     }
 
     open() {
@@ -72,6 +101,8 @@ export class QuadrantViewModal {
 
     close() {
         this.unsubscribeTaskStore();
+        this.closeTaskContextMenu();
+        this.selection.exitTaskSelection();
         this.taskDetailsPopup?.close();
         this.taskDetailsPopup = null;
         this.taskDetailsTask = null;
@@ -84,7 +115,15 @@ export class QuadrantViewModal {
     }
 
     private handleKeydown(event: KeyboardEvent) {
-        if (event.key === "Escape" || event.key === "Esc") this.close();
+        if (event.key !== "Escape" && event.key !== "Esc") return;
+        if (this.contextMenu) return;
+        if (this.selection.hasSelectionState()) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.selection.exitTaskSelection();
+            return;
+        }
+        this.close();
     }
 
     private createWindow() {
@@ -146,6 +185,7 @@ export class QuadrantViewModal {
         if (!grid) grid = content.createDiv("dida-quadrant-grid");
 
         const tasks = this.getActiveTasks();
+        this.selection.beginRenderRows();
         const existingSections = this.collectKeyedChildren(grid);
         const sectionEntries: KeyedNodeEntry[] = [];
         this.quadrants.forEach((quadrant) => {
@@ -159,6 +199,10 @@ export class QuadrantViewModal {
             sectionEntries.push({ key: quadrant.key, kind: "quadrant", element: section });
         });
         reconcileKeyedChildren(grid, sectionEntries);
+        this.selection.pruneTaskSelection();
+        if (this.contextMenu && !this.findQuadrantRowElement(this.contextMenu.getTask())) {
+            this.closeTaskContextMenu();
+        }
         this.syncDetailsAfterRender();
     }
 
@@ -219,7 +263,14 @@ export class QuadrantViewModal {
             event.preventDefault();
             section!.removeClass("is-drop-target");
             const taskId = event.dataTransfer?.getData("application/x-dida-quadrant-task") || "";
-            if (taskId) void this.moveTaskToQuadrant(taskId, quadrant.priority);
+            if (!taskId) return;
+            const task = (this.plugin.settings.tasks || []).find((item) => item && (item.id === taskId || item.didaId === taskId));
+            const taskKey = task ? getDidaTaskTreeKey(task) : "";
+            if (taskKey && this.selection.hasSelectionState() && this.selection.isSelected(taskKey)) {
+                void this.selection.applyPriorityToSelectedTasks(quadrant.priority);
+                return;
+            }
+            void this.moveTaskToQuadrant(taskId, quadrant.priority);
         });
         return section;
     }
@@ -239,6 +290,7 @@ export class QuadrantViewModal {
         } else {
             sortTasksForQuadrantDisplay(quadrantTasks).forEach((task) => {
                 const taskKey = getDidaTaskTreeKey(task) || task.id;
+                this.selection.recordRenderedRowKey(taskKey);
                 const composite = `row::${taskKey}`;
                 let item = existing.get(composite);
                 if (!item) {
@@ -275,6 +327,17 @@ export class QuadrantViewModal {
         item.setAttribute("data-task-key", getDidaTaskTreeKey(task) || task.id);
 
         this.rebindElement(item, (signal) => {
+            item.addEventListener("contextmenu", (event) => {
+                if (event.target instanceof Element && event.target.closest("input, textarea, button")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                this.selection.selectFromContextMenu(task);
+                this.openTaskContextMenu(task, item, event);
+            }, { signal });
+            item.addEventListener("click", (event) => {
+                if (event.target instanceof Element && event.target.closest("input, textarea, button, a")) return;
+                this.selection.handleTaskRowSelectionClick(event, task);
+            }, { capture: true, signal });
             item.addEventListener("dragstart", (event) => {
                 item.addClass("is-dragging");
                 if (event.dataTransfer) {
@@ -311,15 +374,19 @@ export class QuadrantViewModal {
         });
 
         const projectName = this.plugin.getProjectDisplayName(task.projectName || INBOX_PROJECT_NAME);
-        titleRow.createSpan({ cls: "dida-quadrant-task-project", text: projectName });
+        const metaRow = titleRow.createDiv("dida-quadrant-task-meta");
+        metaRow.createSpan({ cls: "dida-quadrant-task-project", text: projectName });
 
-        const span = getTaskDateSpan(task);
-        if (span) {
-            const due = new Date(span.dueTime);
-            const dateEl = titleRow.createSpan({ cls: "dida-quadrant-task-date" });
-            setIconElement(dateEl.createSpan({ cls: "dida-quadrant-task-date-icon" }), "calendar-days");
-            dateEl.createSpan({ text: formatMonthDay(due, this.plugin.getUiLanguage()) });
-            if (getTaskRowDateState(task) === "overdue") dateEl.addClass("is-overdue");
+        const scheduleLabel = formatTaskRowScheduleLabel(task, {
+            language: this.plugin.getUiLanguage(),
+            translate: (key: MessageKey, params?: MessageParams) => this.plugin.t(key, params),
+            style: this.plugin.settings.relativeDateStyle === "days" ? "days" : "weekday"
+        });
+        if (scheduleLabel) {
+            const dateEl = metaRow.createSpan({ cls: "dida-task-due-date", text: scheduleLabel });
+            const dateState = getTaskRowDateState(task);
+            if (dateState === "overdue") dateEl.addClass("overdue");
+            else if (dateState === "today") dateEl.addClass("today");
         }
 
         renderTaskTagChips(body, task, (tag) => this.plugin.getTagHue(tag), {
@@ -424,6 +491,21 @@ export class QuadrantViewModal {
         return resolveTaskIndex(this.plugin.settings.tasks, task, (task as any).originalIndex);
     }
 
+    private buildTaskKeyMap(): Map<string, DidaTask> {
+        const map = new Map<string, DidaTask>();
+        for (const task of this.plugin.settings.tasks || []) {
+            if (!task) continue;
+            const key = getDidaTaskTreeKey(task);
+            if (key) map.set(key, task);
+        }
+        return map;
+    }
+
+    private async updateNativeTaskDueDatesBatch(tasks: DidaTask[]): Promise<void> {
+        const taskView = this.plugin.getTaskViewSafely();
+        if (taskView) await taskView.updateNativeTaskDueDatesBatch(tasks);
+    }
+
     private async moveTaskToQuadrant(taskId: string, priority: number) {
         const index = this.plugin.settings.tasks.findIndex(task => task && (task.id === taskId || task.didaId === taskId));
         if (index === -1) return;
@@ -431,7 +513,65 @@ export class QuadrantViewModal {
     }
 
     private async setTaskPriority(index: number, priority: number) {
-        await updateTaskPriorityFromHost(this.plugin, index, priority);
+        const pending = updateTaskPriorityFromHost(this.plugin, index, priority);
+        this.render();
+        await pending;
+    }
+
+    private openTaskContextMenu(task: DidaTask, item: HTMLElement, event: MouseEvent) {
+        this.closeTaskContextMenu();
+        const menu = new TaskContextMenu(this.getMenuHost(), task, item, () => {
+            if (this.contextMenu === menu) this.contextMenu = null;
+        });
+        this.contextMenu = menu;
+        try {
+            menu.openAt(event);
+        } catch (error) {
+            this.closeTaskContextMenu();
+            throw error;
+        }
+    }
+
+    private closeTaskContextMenu() {
+        const menu = this.contextMenu;
+        this.contextMenu = null;
+        menu?.close();
+    }
+
+    private getMenuHost(): TaskContextMenuHost {
+        const containerEl = this.contentEl || this.windowElement || document.body;
+        return {
+            app: this.app,
+            plugin: this.plugin,
+            containerEl,
+            pomodoro: this.pomodoro,
+            selection: this.selection,
+            renderTaskList: () => this.render(),
+            resolveTaskOriginalIndex: (task) => this.resolveIndex(task as DidaTask),
+            findTaskRowElement: (task) => this.findQuadrantRowElement(task),
+            updateTaskSchedule: (index, value) => this.updateTaskSchedule(index, value),
+            setTaskPriority: (index, priority) => this.setTaskPriority(index, priority),
+            showAddTaskModal: (projectName, projectId, target, defaultDate, options) => {
+                openAddTaskModal({
+                    app: this.app,
+                    plugin: this.plugin,
+                    containerEl,
+                    t: (key, params) => this.plugin.t(key, params),
+                    refresh: () => this.render(),
+                    projectName,
+                    projectId,
+                    target,
+                    defaultDate: defaultDate ?? null,
+                    heading: options?.heading,
+                    onCreated: options?.onCreated
+                });
+            },
+            duplicateTaskFromMenu: (index) => duplicateTaskFromHost(this.plugin, index, () => this.render()),
+            deleteTask: async (index) => {
+                await this.plugin.deleteTask(index);
+                this.render();
+            }
+        };
     }
 
     private syncDetailsAfterRender(): void {
@@ -535,11 +675,11 @@ export class QuadrantViewModal {
 
     private async updateTaskSchedule(index: number, value: TaskScheduleValue | null) {
         const taskView = this.plugin.getTaskViewSafely();
-        if (taskView) {
-            await taskView.updateTaskSchedule(index, value);
-            return;
-        }
-        await updateTaskScheduleFromHost(this.plugin, index, value);
+        const pending = taskView
+            ? taskView.updateTaskSchedule(index, value)
+            : updateTaskScheduleFromHost(this.plugin, index, value);
+        this.render();
+        await pending;
     }
 }
 

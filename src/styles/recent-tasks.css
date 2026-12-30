@@ -681,3 +681,345 @@
     display: flex;
     flex-direction: column;
 }
+
+/* ============================================================
+日程视图（TimelineViewModal）：按日期分组的纵向时间线
+左侧日期列 + 时间刻度 / 圆点竖线 + 右侧彩色任务卡片
+============================================================ */
+.dida-timeline-custom-window.dida-agenda-window {
+    width: min(840px, calc(100vw - 32px));
+    max-width: min(840px, calc(100vw - 32px));
+    height: min(760px, calc(var(--dida-viewport-height, 100vh) - 96px));
+    max-height: calc(var(--dida-viewport-height, 100vh) - 96px);
+}
+
+.dida-agenda-header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+}
+
+.dida-agenda-window .dida-agenda-header-actions .dida-agenda-today-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 10px;
+    border: none;
+    border-radius: var(--dida-radius-sm);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dida-agenda-window .dida-agenda-header-actions .dida-agenda-today-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.dida-agenda-window .dida-timeline-custom-window-content {
+    padding: 8px 20px 76px;
+}
+
+.dida-agenda-container {
+    min-height: 0;
+}
+
+.dida-agenda-list {
+    display: flex;
+    flex-direction: column;
+    gap: 72px;
+}
+
+.dida-agenda-day {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+}
+
+.dida-agenda-day-header {
+    flex: 0 0 64px;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-top: 10px;
+}
+
+.dida-agenda-day-number {
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--text-normal);
+    font-variant-numeric: tabular-nums;
+}
+
+.dida-agenda-day-weekday {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--text-muted);
+}
+
+.dida-agenda-day-month {
+    flex-basis: 100%;
+    font-size: 11px;
+    line-height: 1.2;
+    color: var(--text-faint);
+}
+
+.dida-agenda-day.is-today .dida-agenda-day-number,
+.dida-agenda-day.is-today .dida-agenda-day-weekday {
+    color: var(--interactive-accent);
+}
+
+.dida-agenda-day-body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dida-agenda-day-tasks {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dida-agenda-row.dida-timeline-task-item {
+    display: grid;
+    grid-template-columns: 46px 18px minmax(0, 1fr);
+    column-gap: 8px;
+    align-items: stretch;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    transition: none;
+    flex-wrap: nowrap;
+}
+
+.dida-agenda-row.dida-timeline-task-item:hover {
+    background: transparent;
+    border-color: transparent;
+}
+
+.dida-agenda-row.dida-timeline-task-item::before {
+    content: none;
+}
+
+.dida-agenda-row.dida-timeline-task-item.is-completed {
+    opacity: 1;
+}
+
+.dida-agenda-time {
+    padding-top: 9px;
+    text-align: right;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--text-muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.dida-agenda-rail {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    align-self: stretch;
+    padding-top: 8px;
+}
+
+.dida-agenda-row:not(:last-child) .dida-agenda-rail::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 23px;
+    bottom: -18px;
+    width: 1px;
+    transform: translateX(-50%);
+    background: var(--background-modifier-border);
+    z-index: 0;
+}
+
+.dida-agenda-row.dida-timeline-task-item input[type="checkbox"] {
+    --checkbox-size: 15px;
+    position: static;
+    top: auto;
+    right: auto;
+    transform: none;
+    z-index: 1;
+    width: 15px;
+    height: 15px;
+    min-width: 15px;
+    min-height: 15px;
+    margin: 0;
+    border-radius: 50%;
+    background: var(--background-primary);
+    box-shadow: none;
+    cursor: pointer;
+}
+
+.dida-agenda-row.dida-timeline-task-item input[type="checkbox"]:checked {
+    background: var(--interactive-accent);
+    border-color: var(--interactive-accent);
+}
+
+.dida-agenda-card {
+    position: relative;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 32px 9px 12px;
+    border-radius: 8px;
+    border-left: 3px solid transparent;
+    border-left-color: var(--dida-agenda-card-accent, transparent);
+    background: var(--dida-agenda-card-bg, var(--background-secondary));
+    color: var(--dida-agenda-card-text, var(--text-normal));
+    cursor: pointer;
+    transition: box-shadow 0.15s ease;
+}
+
+.dida-agenda-card:hover {
+    box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+}
+
+.theme-dark .dida-agenda-card {
+    background: var(--dida-agenda-card-dark-bg, var(--background-secondary));
+    color: var(--dida-agenda-card-dark-text, var(--text-normal));
+}
+
+.dida-agenda-card-time {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.72;
+}
+
+.dida-agenda-card.has-accent .dida-agenda-card-time {
+    color: var(--dida-agenda-card-accent);
+    opacity: 1;
+}
+
+.theme-dark .dida-agenda-card.has-accent .dida-agenda-card-time {
+    color: var(--dida-agenda-card-dark-text);
+    opacity: 0.78;
+}
+
+.dida-agenda-card-title {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    color: inherit;
+    word-break: break-word;
+}
+
+.dida-agenda-card-title .dida-task-tag {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 1px var(--dida-space-4);
+    margin: 0 var(--dida-space-2);
+    border-radius: var(--dida-radius-lg);
+    font-size: 10px;
+    line-height: 1.2;
+    background-color: rgba(0, 0, 0, 0.06);
+    color: inherit;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    white-space: nowrap;
+}
+
+.theme-dark .dida-agenda-card-title .dida-task-tag {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.dida-agenda-row.is-completed .dida-agenda-card {
+    opacity: 0.55;
+}
+
+.dida-agenda-row.is-completed .dida-agenda-card-title {
+    text-decoration: line-through;
+}
+
+.dida-agenda-parent-label {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    color: inherit;
+    font-size: 11px;
+    line-height: 1.3;
+    opacity: 0.65;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-agenda-card-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+    font-size: 11px;
+    opacity: 0.75;
+}
+
+.dida-agenda-card-meta .dida-task-repeat-rule,
+.dida-agenda-card-meta .dida-repeat-inline-meta {
+    margin: 0;
+    font-size: 11px;
+    color: inherit;
+}
+
+.dida-agenda-card .dida-agenda-delete {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--dida-radius-sm);
+    background: transparent;
+    box-shadow: none;
+    opacity: 0;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.dida-agenda-card:hover .dida-agenda-delete,
+.dida-agenda-card .dida-agenda-delete:focus-visible {
+    opacity: 1;
+}
+
+.dida-agenda-card .dida-agenda-delete:hover {
+    background: rgba(0, 0, 0, 0.08);
+}
+
+.dida-agenda-card .dida-agenda-delete svg {
+    width: 14px;
+    height: 14px;
+}
+
+.dida-agenda-empty-state {
+    padding: 10px 0;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.dida-agenda-empty-state p {
+    margin: 0;
+}

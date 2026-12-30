@@ -329,6 +329,7 @@ export const DUPLICATE_LOCAL_FILE_MARKER = "多个本地 Markdown";
 
 export interface DidaServiceConfig {
     label: string;
+    webUrl: string;
     developerUrl: string;
     authUrl: string;
     tokenUrl: string;
@@ -339,6 +340,7 @@ export interface DidaServiceConfig {
 export const DIDA_SERVICE_CONFIGS: Record<DidaServiceRegion, DidaServiceConfig> = {
     dida365: {
         label: "滴答清单（中国区）",
+        webUrl: "https://dida365.com/",
         developerUrl: "https://developer.dida365.com/manage",
         authUrl: "https://dida365.com/oauth/authorize",
         tokenUrl: "https://dida365.com/oauth/token",
@@ -347,6 +349,7 @@ export const DIDA_SERVICE_CONFIGS: Record<DidaServiceRegion, DidaServiceConfig> 
     },
     ticktick: {
         label: "TickTick（国际版）",
+        webUrl: "https://ticktick.com/",
         developerUrl: "https://developer.ticktick.com/manage",
         authUrl: "https://ticktick.com/oauth/authorize",
         tokenUrl: "https://ticktick.com/oauth/token",
@@ -487,6 +490,7 @@ export interface DidaFocusSettings {
     /** 任务列表打开时默认选中的日期筛选（"" = 不限） */
     defaultDateFilter?: "" | "today" | "tomorrow" | "next3days" | "next7days";
     timeBlockHourHeight: number;
+    timeBlockHourHeightTuned?: boolean;
     timeBlockStartHour: number;
     /** 较近日期的显示方式：周几，或距今天数（几天前/后） */
     relativeDateStyle?: "weekday" | "days";
@@ -608,7 +612,8 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     autoReminderOnRangeStart: false,
     autoReminderOnRangeEnd: false,
     firedReminderKeys: {},
-    timeBlockHourHeight: 80,
+    timeBlockHourHeight: 92,
+    timeBlockHourHeightTuned: false,
     timeBlockStartHour: 5,
     relativeDateStyle: "weekday",
     pomodoroSettings: {

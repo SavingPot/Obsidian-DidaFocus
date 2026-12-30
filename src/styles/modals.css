@@ -1516,9 +1516,20 @@
     opacity: 0.5;
 }
 
+.dida-quadrant-task.is-task-selected,
+.dida-quadrant-task.is-task-selected:hover {
+    background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+}
+
 .dida-quadrant-checkbox {
-    margin: 3px 0 0;
+    margin: 2px 0 0;
     flex: 0 0 auto;
+}
+
+.dida-quadrant-task input[type="checkbox"].dida-quadrant-checkbox {
+    width: 16px;
+    height: 16px;
+    --checkbox-size: 16px;
 }
 
 .dida-quadrant-task-body {
@@ -1535,39 +1546,39 @@
 }
 
 .dida-quadrant-task-title {
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.4;
     color: var(--text-normal);
+    opacity: 0.82;
     cursor: pointer;
     overflow-wrap: anywhere;
+}
+
+.dida-quadrant-task-title-row > .dida-quadrant-task-title {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dida-quadrant-task-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    margin-left: auto;
+    flex: 0 0 auto;
+    max-width: 100%;
 }
 
 .dida-quadrant-task-title:hover {
     color: var(--interactive-accent);
 }
 
-.dida-quadrant-task-project, .dida-quadrant-task-date {
+.dida-quadrant-task-project {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     font-size: 11px;
     line-height: 1.4;
     color: var(--text-muted);
-}
-
-.dida-quadrant-task-date.is-overdue {
-    color: var(--text-error);
-}
-
-.dida-quadrant-task-date-icon {
-    display: inline-flex;
-    align-items: center;
-}
-
-.dida-quadrant-task-date-icon svg {
-    width: 12px;
-    height: 12px;
-    flex: 0 0 auto;
 }
 
 .dida-quadrant-task-tags {

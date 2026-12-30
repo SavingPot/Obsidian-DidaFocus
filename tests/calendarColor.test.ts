@@ -32,21 +32,21 @@ assert.equal(getCalendarPriorityLevel(2), 1);
 assert.equal(getCalendarPriorityLevel(1), 1);
 assert.equal(getCalendarPriorityLevel(0), 0);
 assert.equal(getCalendarPriorityLevel(undefined), 0);
-assert.equal(getCalendarPriorityPaint(5).background, "rgb(239 190 190)");
-assert.equal(getCalendarPriorityPaint(3).background, "rgb(246 226 156)");
-assert.equal(getCalendarPriorityPaint(1).background, "rgb(190 214 248)");
+assert.equal(getCalendarPriorityPaint(5).background, "rgb(252 185 181)");
+assert.equal(getCalendarPriorityPaint(3).background, "rgb(249 226 185)");
+assert.equal(getCalendarPriorityPaint(1).background, "rgb(179 204 255)");
 assert.equal(getCalendarPriorityPaint(0).background, CALENDAR_DEFAULT_BACKGROUND);
 assert.equal(getCalendarPriorityPaint(5).swatch, "#e5534b");
 
-// 淡化底色：把真实颜色按固定比例混入白色，保持深色文字清晰
-assert.equal(getPastelBackgroundColor("#3867d6"), "rgb(191 206 242)");
-assert.equal(getPastelBackgroundColor(" #ABC "), "rgb(228 233 239)");
+// 粉彩底色：保留色相，统一抬到高亮度并封顶饱和度，贴近官方日历任务块
+assert.equal(getPastelBackgroundColor("#3867d6"), "rgb(185 204 248)");
+assert.equal(getPastelBackgroundColor(" #ABC "), "rgb(205 217 229)");
 assert.equal(getPastelBackgroundColor("bad"), null);
 
 // 清单颜色：有自定义色时保留原色做图例色点；没有颜色时回落中性灰且无色点
 const projectPaint = getCalendarProjectPaint("#3867d6");
 assert.equal(projectPaint.swatch, "#3867d6");
-assert.equal(projectPaint.background, "rgb(191 206 242)");
+assert.equal(projectPaint.background, "rgb(185 204 248)");
 const inboxPaint = getCalendarProjectPaint(null);
 assert.equal(inboxPaint.background, CALENDAR_DEFAULT_BACKGROUND);
 assert.equal(inboxPaint.swatch, null);
@@ -59,14 +59,14 @@ const catalog = [
 ];
 const workPaint = getCalendarTagPaint(" Work ", catalog);
 assert.equal(workPaint.swatch, "#4D8CF5");
-assert.equal(workPaint.background, "rgb(198 218 252)");
+assert.equal(workPaint.background, "rgb(179 207 255)");
 const noTagPaint = getCalendarTagPaint("", catalog);
-assert.equal(noTagPaint.background, "hsl(212 65% 84%)");
+assert.equal(noTagPaint.background, "rgb(186 214 248)");
 assert.equal(noTagPaint.swatch, "hsl(212 65% 55%)");
 const fallbackA = getCalendarTagPaint("学习", catalog);
 const fallbackB = getCalendarTagPaint(" 学习 ", catalog);
 assert.deepEqual(fallbackA, fallbackB);
-assert.match(fallbackA.background, /^hsl\(\d+ 65% 84%\)$/);
+assert.match(fallbackA.background, /^rgb\(\d+ \d+ \d+\)$/);
 assert.match(fallbackA.swatch, /^hsl\(\d+ 65% 55%\)$/);
 
 // 任务底色：标签模式取第一个可见标签；无标签走无标签蓝色
@@ -77,8 +77,8 @@ assert.equal(getCalendarTaskColor({ tags: [] }, "tag", { catalog }), noTagPaint.
 assert.equal(getCalendarTaskColor({ tags: ["", "  "] }, "tag", { catalog }), noTagPaint.background);
 
 // 任务底色：重要度模式按任务优先级取色
-assert.equal(getCalendarTaskColor({ priority: 5 }, "priority"), "rgb(239 190 190)");
-assert.equal(getCalendarTaskColor({ priority: 3, tags: ["work"] }, "priority", { catalog }), "rgb(246 226 156)");
+assert.equal(getCalendarTaskColor({ priority: 5 }, "priority"), "rgb(252 185 181)");
+assert.equal(getCalendarTaskColor({ priority: 3, tags: ["work"] }, "priority", { catalog }), "rgb(249 226 185)");
 assert.equal(getCalendarTaskColor({ priority: 0 }, "priority"), CALENDAR_DEFAULT_BACKGROUND);
 assert.equal(getCalendarTaskColor({}, "priority"), CALENDAR_DEFAULT_BACKGROUND);
 
@@ -96,8 +96,8 @@ assert.equal(getCalendarTaskColor(null, "project"), CALENDAR_DEFAULT_BACKGROUND)
 // 文字色自适应底色：浅色块用实色近黑，深色块用白字
 assert.equal(CALENDAR_ON_LIGHT_TEXT, "#191919");
 assert.equal(CALENDAR_ON_DARK_TEXT, "#ffffff");
-assert.equal(getCalendarTextColor("rgb(190 214 248)"), CALENDAR_ON_LIGHT_TEXT);
-assert.equal(getCalendarTextColor("rgb(226 226 226)"), CALENDAR_ON_LIGHT_TEXT);
+assert.equal(getCalendarTextColor("rgb(207 224 252)"), CALENDAR_ON_LIGHT_TEXT);
+assert.equal(getCalendarTextColor("rgb(232 234 239)"), CALENDAR_ON_LIGHT_TEXT);
 assert.equal(getCalendarTextColor("hsl(212 65% 84%)"), CALENDAR_ON_LIGHT_TEXT);
 assert.equal(getCalendarTextColor("#98B0FC"), CALENDAR_ON_LIGHT_TEXT, "官方截图里的蓝色 chip 应用深色文字");
 assert.equal(getCalendarTextColor("#8EE9AF"), CALENDAR_ON_LIGHT_TEXT, "官方截图里的绿色 chip 应用深色文字");
@@ -107,11 +107,13 @@ assert.equal(getCalendarTextColor("not-a-color"), CALENDAR_ON_LIGHT_TEXT);
 
 // 任务块 paint：底色与配套文字色一次给出
 const priorityPaint = getCalendarTaskPaint({ priority: 5 }, "priority");
-assert.equal(priorityPaint.background, "rgb(239 190 190)");
-assert.equal(priorityPaint.text, CALENDAR_ON_LIGHT_TEXT);
+assert.equal(priorityPaint.background, "rgb(252 185 181)");
+assert.equal(priorityPaint.text, "#191919");
+assert.equal(priorityPaint.darkBackground, "rgb(130 57 53)");
+assert.equal(priorityPaint.darkText, "rgb(230 219 219)");
 const projectTaskPaint = getCalendarTaskPaint(task, "project", { getProjectColor: () => "#3867d6" });
 assert.equal(projectTaskPaint.background, projectPaint.background);
-assert.equal(projectTaskPaint.text, CALENDAR_ON_LIGHT_TEXT);
+assert.equal(projectTaskPaint.text, "#191919");
 
 // 极端清单颜色（纯黑 / 纯白）配自适应文字仍有足够对比度（WCAG AA >= 4.5）
 const channelLuminance = (value: number) => {
@@ -121,7 +123,7 @@ const channelLuminance = (value: number) => {
 const parseRgb = (value: string) => value.match(/\d+/g).map(Number);
 const luminance = (rgb: number[]) => 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
 const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-[getCalendarProjectPaint("#000000").background, getCalendarProjectPaint("#ffffff").background, "rgb(190 214 248)"]
+[getCalendarProjectPaint("#000000").background, getCalendarProjectPaint("#ffffff").background, "rgb(179 204 255)"]
     .forEach((background) => {
         const text = getCalendarTextColor(background);
         const textRgb = text === CALENDAR_ON_DARK_TEXT ? [255, 255, 255] : [25, 25, 25];

@@ -24,6 +24,8 @@ export interface TaskSelectionHost {
     updateNativeTaskDueDatesBatch(tasks: DidaTask[]): Promise<void> | void;
     setTaskPriority(index: number, priority: number): Promise<any>;
     closeTaskContextMenu(): void;
+    /** 宿主自己渲染多选栏（如四象限浮窗不展示任务列表的上下操作条）。 */
+    supportsSelectionBar?: () => boolean;
 }
 
 /** 任务多选与批量操作控制器：选中状态、多选栏、批量完成/日期/优先级/移动/删除。 */
@@ -195,7 +197,7 @@ export class TaskSelectionController {
     }
 
     private syncTaskSelectionUI() {
-        this.containerEl.querySelectorAll<HTMLElement>(".dida-task-item[data-task-key]").forEach((row) => {
+        this.containerEl.querySelectorAll<HTMLElement>(".dida-task-item[data-task-key], .dida-quadrant-task[data-task-key]").forEach((row) => {
             const key = row.getAttribute("data-task-key") || "";
             row.classList.toggle("is-task-selected", !!key && this.selectedTaskKeys.has(key));
             row.classList.toggle("is-task-selectable", this.taskSelectionMode);
@@ -214,6 +216,7 @@ export class TaskSelectionController {
     }
 
     private renderTaskSelectionBar() {
+        if (this.host.supportsSelectionBar?.() === false) return;
         const host = this.containerEl.children[1] as HTMLElement | null;
         if (!host) return;
         const visible = this.taskSelectionMode || this.selectedTaskKeys.size > 0;

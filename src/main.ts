@@ -313,7 +313,7 @@ export default class DidaFocusPlugin extends Plugin {
         this.releaseViewportSync();
         this.viewportSyncRelease = acquireViewportSync(document, window);
         this.initializeChinaHolidays();
-        document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 80}px`);
+        document.documentElement.style.setProperty("--dida-hour-height", `${this.settings.timeBlockHourHeight || 92}px`);
 
         // Browsers keep an AudioContext suspended until a user gesture; prime it
         // on any pointer/key input so the completion sound still plays even when
@@ -418,6 +418,9 @@ export default class DidaFocusPlugin extends Plugin {
         this.updateOptionalEntryVisibility();
         this.addRibbonIcon("list-plus", this.t("cmd.ribbonNotes"), () => {
             this.showTaskNoteSyncModal();
+        });
+        this.addRibbonIcon("globe", this.t("cmd.ribbonWebApp"), () => {
+            this.openDidaWebApp();
         });
 
         this.addCommand({
@@ -655,6 +658,12 @@ export default class DidaFocusPlugin extends Plugin {
         });
         if (this.settings.autoCleanCompletedTasks === undefined) this.settings.autoCleanCompletedTasks = false;
         if (this.settings.autoCleanInterval === undefined) this.settings.autoCleanInterval = 1;
+        if (!this.settings.timeBlockHourHeightTuned) {
+            if (this.settings.timeBlockHourHeight === 80) {
+                this.settings.timeBlockHourHeight = DEFAULT_SETTINGS.timeBlockHourHeight;
+            }
+            this.settings.timeBlockHourHeightTuned = true;
+        }
         if (this.settings.projectCollapsedStates === undefined) this.settings.projectCollapsedStates = {};
         if (!this.settings.childTaskCollapsedStates || typeof this.settings.childTaskCollapsedStates !== "object") {
             this.settings.childTaskCollapsedStates = {};
@@ -3440,6 +3449,17 @@ export default class DidaFocusPlugin extends Plugin {
         this.app.workspace.getLeavesOfType(TASK_VIEW_TYPE).forEach(leaf => {
             if (leaf.view instanceof TaskView) leaf.view.updateSyncButtonState();
         });
+    }
+
+    openDidaWebApp() {
+        const url = this.apiClient?.getServiceConfig()?.webUrl || "https://dida365.com/";
+        const webviewer = (this.app as any).internalPlugins?.getEnabledPluginById?.("webviewer");
+        if (webviewer && typeof webviewer.openUrl === "function") {
+            webviewer.openUrl(url, "tab", true);
+            return;
+        }
+        new Notice(this.t("notice.webViewerRecommended"));
+        window.open(url, Platform.isMobile ? "_blank" : "_external");
     }
 
     updateOptionalEntryVisibility() {
