@@ -13124,6 +13124,245 @@ z-index 必须用 Obsidian 的层变量：--layer-menu(65) < --layer-tooltip(70)
     max-width: none;
 }
 
+/* 滴答清单网页版独立浮窗（原生 Modal + <webview>） */
+.dida-webapp-modal-container {
+    --dialog-width: min(1200px, calc(100vw - 64px));
+    --dialog-max-width: calc(100vw - 32px);
+    --dialog-max-height: calc(100vh - 32px);
+}
+
+.dida-webapp-modal-container .modal-bg {
+    background-color: rgba(0, 0, 0, 0.6);
+}
+
+.dida-webapp-modal-container.dida-webapp-is-minimized {
+    display: none;
+}
+
+.dida-webapp-modal.modal {
+    width: min(1200px, calc(100vw - 64px));
+    max-width: calc(100vw - 32px);
+    height: min(800px, calc(100vh - 64px));
+    max-height: calc(100vh - 32px);
+    min-height: 360px;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--dida-radius-xl);
+    box-shadow: 0 18px 56px rgba(0, 0, 0, 0.32);
+}
+
+.dida-webapp-modal .dida-webapp-header {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-8);
+    margin-bottom: 0;
+    height: auto;
+    min-height: 40px;
+    padding: var(--dida-space-6) 46px var(--dida-space-6) var(--dida-space-10);
+    border-bottom: 1px solid var(--background-modifier-border);
+    background: var(--background-primary);
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal .dida-webapp-nav {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-2);
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal button.dida-webapp-nav-btn {
+    padding: 0;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--dida-radius-sm);
+    color: var(--icon-color);
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal button.dida-webapp-nav-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+    box-shadow: none;
+}
+
+.dida-webapp-modal button.dida-webapp-nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+    background: transparent;
+}
+
+.dida-webapp-modal button.dida-webapp-nav-btn svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal button.dida-webapp-nav-btn.dida-webapp-is-loading svg {
+    animation: dida-focus-spin 0.9s linear infinite;
+}
+
+.dida-webapp-modal > .modal-header-button {
+    top: 7px;
+    inset-inline-end: 10px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: var(--dida-radius-sm);
+    background: transparent;
+    box-shadow: none;
+    color: var(--icon-color);
+}
+
+.dida-webapp-modal > .modal-header-button:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+    box-shadow: none;
+}
+
+.dida-webapp-modal > .modal-header-button svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal .dida-webapp-header .modal-title {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+    font-size: var(--font-ui-medium);
+    font-weight: 600;
+    flex: 1 1 auto;
+    color: var(--text-normal);
+}
+
+.dida-webapp-modal .dida-webapp-title-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-muted);
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal .dida-webapp-title-icon svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal .dida-webapp-title-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-webapp-modal .dida-webapp-status {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.dida-webapp-modal .dida-webapp-content {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.dida-webapp-modal webview.dida-webapp-frame {
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    border: none;
+}
+
+.dida-webapp-modal .dida-webapp-error {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--dida-space-12);
+    padding: var(--dida-space-20);
+    background: var(--background-primary);
+    text-align: center;
+    box-sizing: border-box;
+}
+
+.dida-webapp-modal .dida-webapp-error-title {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-8);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-normal);
+}
+
+.dida-webapp-modal .dida-webapp-error-title svg {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 auto;
+}
+
+.dida-webapp-modal .dida-webapp-error-desc {
+    max-width: 420px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-medium);
+    line-height: 1.5;
+}
+
+.dida-webapp-modal .dida-webapp-error-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-12);
+    margin-top: var(--dida-space-8);
+}
+
+.dida-webapp-modal .dida-webapp-error-actions button.dida-webapp-error-btn {
+    padding: var(--dida-space-6) 14px;
+    min-height: 32px;
+    border-radius: var(--dida-radius-md);
+    cursor: pointer;
+}
+
+@media (max-width: 700px) {
+    .dida-webapp-modal.modal {
+        width: calc(100vw - 24px);
+        max-width: calc(100vw - 24px);
+        height: calc(100vh - 32px);
+        max-height: calc(100vh - 32px);
+    }
+}
+
 /* ===== settings.css ===== */
 
 /* settings.css — 设置页与指南/OAuth/MCP 分区 */
