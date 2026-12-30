@@ -4,6 +4,8 @@
 
 用户明确指令 > 本文件 > 代码注释 / 其他文档。先读本文件，用最少探索与试错完成改动。
 
+- **跟进上游**：开发者说「跟进上游 / 跟进上游更新 / 查看并跟进原上游版本」等时，自动先阅读并严格按 `docs/UPSTREAM_FOLLOWUP_WORKFLOW.md` 的工作流执行；默认只做选择性移植与 DidaFocus 适配，禁止整包合并上游，新增代码统一使用 DidaFocus 命名。
+
 ## 1. 项目
 
 Obsidian ↔ Dida365/TickTick 任务同步插件（GPL-3.0-only）。插件 id `didafocus`；产物为 esbuild 打包的 `main.js` 与由 `src/styles/*.css` 拼接生成的 `styles.css`。
@@ -28,6 +30,7 @@ Obsidian ↔ Dida365/TickTick 任务同步插件（GPL-3.0-only）。插件 id `
 
 | 路径 | 职责 |
 | --- | --- |
+| `docs/UPSTREAM_FOLLOWUP_WORKFLOW.md` | 原上游跟进工作流（对比、差异盘点、选择性移植、验证、汇报）；开发者提到跟进上游时按此执行 |
 | `src/main.ts` | 入口：命令、视图、事件、设置、`openDidaWebApp`。**核心大文件，慎改** |
 | `src/views/TaskView.ts`、`DidaTimeBlockView.ts` | `TaskViewSurface` 负责列表/时间块/日历渲染交互（keyed 见 §4 #25），`TaskView` 是外壳；`DidaTimeBlockView` 继承 TaskView。**核心大文件，慎改** |
 | `src/views/TaskSelectionController.ts`、`TimeBlockGestureController.ts`、`taskDragGesture.ts`、`PomodoroController.ts` | 多选/批量操作（列表与象限共用）、日视图鼠标+触摸拖拽缩放、`attachTaskDrag` 共享坐标系无关手势（`TimeBlockGestureController` 与时间线委托）、番茄钟（列表/笔记内嵌块/象限共用） |
