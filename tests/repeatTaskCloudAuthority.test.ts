@@ -674,6 +674,63 @@ async function run() {
     assert.match(tagOnlyResult.colorFetchFailures?.[0].reason || "", /HTTP 502/);
     assert.match(tagOnlyResult.colorFetchFailures?.[0].reason || "", /bad gateway/);
 
+    // Projection queue: batched multi-task write-back, failure retry and idempotent completion.
+    {
+        const projectedTasks: any[] = [];
+        let blockProjection = false;
+        let saveCalls = 0;
+        const projectionSettings: any = {
+            accessToken: "token",
+            tasks: [
+                { id: "p1", didaId: "parent", title: "Parent old", status: 0, projectId: "p1", linkPath: "a.md" },
+                { id: "c1", didaId: "child", title: "Child", status: 0, projectId: "p1", linkPath: "b.md", priority: 0 }
+            ],
+            pendingSyncProjections: [],
+            reverseCompletionMeta: {},
+            syncConsistencyMeta: {}
+        };
+        const projectionPlugin: any = {
+            settings: projectionSettings,
+            nativeTaskSyncManager: {
+                async projectTasks(changes: any[]) {
+                    if (blockProjection) throw new Error("File busy");
+                    projectedTasks.push(changes.map((change) => `${change.task.didaId}:${change.title}:${change.schedule}:${!!change.tags}`));
+                    return changes.length;
+                },
+                async projectStatuses() { return 0; }
+            },
+            apiClient: { buildApiUrl },
+            mergeRemoteProjectsIntoCatalog() { return false; },
+            ...pluginClassifiers,
+            updateStatusBar() { },
+            refreshTaskView() { },
+            async saveSettings() { saveCalls++; },
+            isReverseUpdating: false
+        };
+        const projectionManager = new SyncManager(withTestTranslator(projectionPlugin, "zh") as any);
+        const queue = (projectionManager as any).projectionQueue;
+        queue.enqueueTask("parent", "a.md", { oldTitle: "Parent old", title: "Parent new" });
+        queue.enqueueTask("child", "b.md", { refreshSchedule: true });
+        blockProjection = true;
+        await (projectionManager as any).flushPendingProjections();
+        assert.equal(projectionSettings.pendingSyncProjections.length, 2, "failed write leaves pending projections");
+        assert.equal(projectionSettings.pendingSyncProjections[0].attempts, 1, "failed write increments attempts");
+        assert.equal(projectionSettings.pendingSyncProjections[1].attempts, 1, "all operations in batch retry");
+        assert.equal(projectedTasks.length, 0);
+        blockProjection = false;
+        await (projectionManager as any).flushPendingProjections();
+        assert.deepEqual(projectedTasks, [["parent:true:false:false", "child:false:true:false"]], "multi-task projections are flushed in one batch");
+        assert.equal(projectionSettings.pendingSyncProjections.length, 0, "successful retry clears pending projections");
+        assert.ok(saveCalls >= 2, "queue mutations are persisted once per flush");
+
+        // Tags-only projection carries tags flag, and deleted tasks are dropped.
+        queue.enqueueTask("parent", "a.md", { oldTags: ["a"], tags: ["b"] });
+        queue.enqueueTask("missing", "z.md", { title: "missing" });
+        await (projectionManager as any).flushPendingProjections();
+        assert.deepEqual(projectedTasks[1], ["parent:false:false:true"]);
+        assert.equal(projectionSettings.pendingSyncProjections.length, 0);
+    }
+
     console.log("repeat task cloud authority regression test passed");
 }
 

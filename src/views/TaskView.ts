@@ -20,7 +20,6 @@ import { CALENDAR_TASK_SELECTABLE_SELECTOR, TaskSelectionController } from './Ta
 import { getCalendarCompletedFetchDecision, hasCalendarCompletedCacheForRange } from '../calendarCompletedFetch';
 import { buildCalendarMonthGrid, CalendarMode, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarTaskDates, getCalendarWeekRange, getCalendarYearRange, groupTasksByCalendarDate } from '../calendarMonth';
 import { resolveTaskIndex } from '../taskIndex';
-import { formatTaskLine, parseTaskLine } from '../taskLineFormat';
 import { updateNativeTaskScheduleLines, updateNativeTaskScheduleLinesBatch } from '../nativeTaskSchedule';
 import { buildDidaTaskDragPayload, buildDidaTaskFilterSets, buildDidaTaskTreeIndex, getDidaTaskPath, getDidaTaskTreeKey, getDidaTaskTreeKeys, normalizeDidaTaskSortMode, orderDidaTaskChildrenUnderParents, resolveDidaTaskCollapsedState, sortDidaTasksForTree } from '../taskTree';
 import { isTaskAbandoned } from '../taskStatus';
@@ -6661,7 +6660,11 @@ export class TaskViewSurface extends Component {
 
         const taskIndex = this.resolveTaskOriginalIndex(task);
         const currentTask = taskIndex !== -1 ? this.plugin.settings.tasks[taskIndex] : null;
-        if (!currentTask) return;
+        if (!currentTask) {
+            new Notice(this.t("taskContextMenu.taskNotFound"));
+            this.plugin.refreshTaskView();
+            return;
+        }
         // openTaskDetailsPopup 内部会先 closeTaskDetailsPopup()（把 taskDetailsTask 置空），
         // 所以必须先建浮层再记任务，否则 park/restore 永远拿到 task=null 而放弃恢复。
         const popup = this.openTaskDetailsPopup(taskItem);
@@ -6922,11 +6925,21 @@ export class TaskViewSurface extends Component {
     }
 
     async updateNativeTaskDueDate(task: DidaTask, oldDueDate: string | null | undefined, newDueDate: string | null | undefined) {
+        if (task?.didaId && this.plugin.nativeTaskSyncManager?.projectTask) {
+            return this.plugin.nativeTaskSyncManager.projectTask(task, false, true);
+        }
         return updateNativeTaskScheduleLines(this.plugin, this.app, task, oldDueDate, newDueDate);
     }
 
     /** 批量版：一次扫描 vault 更新多个任务的 markdown 行（多选改日期时避免逐任务全库扫描）。 */
     async updateNativeTaskDueDatesBatch(tasks: DidaTask[]) {
+        if (this.plugin.nativeTaskSyncManager?.projectTasks) {
+            const changes = (tasks || [])
+                .filter((task) => !!task?.didaId)
+                .map((task) => ({ task, title: false, schedule: true }));
+            if (changes.length) await this.plugin.nativeTaskSyncManager.projectTasks(changes, false);
+            return;
+        }
         return updateNativeTaskScheduleLinesBatch(this.plugin, this.app, tasks);
     }
 
@@ -6941,66 +6954,14 @@ export class TaskViewSurface extends Component {
     }
 
     async updateNativeTaskTitle(task: DidaTask, oldTitle: string, newTitle: string) {
-        try {
-            this.plugin._isUpdatingNativeTaskStatus = true;
-            for (const file of this.app.vault.getMarkdownFiles()) {
-                try {
-                    const lines = (await this.app.vault.read(file)).split("\n");
-                    let updated = false;
-                    for (let i = 0; i < lines.length; i++) {
-                        let line = lines[i];
-                        const parsed = parseTaskLine(line);
-                        if (parsed && parsed.didaId === task.didaId) {
-                            lines[i] = formatTaskLine(line, { title: newTitle }, this.t("common.untitledTask"));
-                            updated = updated || lines[i] !== line;
-                        }
-                    }
-                    if (updated) {
-                        await this.app.vault.modify(file, lines.join("\n"));
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
-        finally {
-            this.plugin._isUpdatingNativeTaskStatus = false;
+        if (task?.didaId && this.plugin.nativeTaskSyncManager?.projectTask) {
+            return this.plugin.nativeTaskSyncManager.projectTask(task, true, false);
         }
     }
 
     async updateNativeTaskStatus(task: DidaTask, completed: boolean) {
-        try {
-            this.plugin._isUpdatingNativeTaskStatus = true;
-            for (const file of this.app.vault.getMarkdownFiles()) {
-                try {
-                    const lines = (await this.app.vault.read(file)).split("\n");
-                    let updated = false;
-                    for (let i = 0; i < lines.length; i++) {
-                        const line = lines[i];
-                        const parsed = parseTaskLine(line);
-                        if (parsed && parsed.didaId === task.didaId) {
-                            lines[i] = formatTaskLine(line, { checkbox: completed ? "x" : " " }, this.t("common.untitledTask"));
-                            updated = updated || lines[i] !== line;
-                            continue;
-                        }
-                        if (line.includes(`[🔗Dida](obsidian://dida-task?didaId=${task.didaId})`)) {
-                            const indentMatch = line.match(/^(\s*)/);
-                            const taskMatch = line.match(/^(\s*)-\s*\[[ x]\]\s*(.*)/);
-                            if (taskMatch) {
-                                const indent = indentMatch ? indentMatch[1] : "";
-                                const rest = taskMatch[2];
-                                const newLine = completed ? `${indent}- [x] ${rest}` : `${indent}- [ ] ${rest}`;
-                                lines[i] = newLine;
-                                updated = true;
-                            }
-                        }
-                    }
-                    if (updated) {
-                        await this.app.vault.modify(file, lines.join("\n"));
-                    }
-                } catch (e) { }
-            }
-        } catch (e) { }
-        finally {
-            this.plugin._isUpdatingNativeTaskStatus = false;
+        if (task?.didaId && this.plugin.nativeTaskSyncManager?.projectStatuses) {
+            return this.plugin.nativeTaskSyncManager.projectStatuses(new Map([[task.didaId, completed ? 2 : 0]]));
         }
     }
 

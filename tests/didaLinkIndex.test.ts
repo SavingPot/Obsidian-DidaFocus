@@ -45,16 +45,19 @@ async function run() {
     const contents = new Map<string, string>([
         ["a.md", "- [ ] 任务一 [🔗Dida](obsidian://dida-task?didaId=id1)"],
         ["b.md", "- [ ] 任务二 [🔗Dida](obsidian://dida-task?didaId=id2)"],
-        ["c.md", "没有关联任务"]
+        ["c.md", "没有关联任务"],
+        ["board.canvas", JSON.stringify({ nodes: [{ id: "card", type: "text", text: "- [ ] 卡片任务 [🔗Dida](obsidian://dida-task?didaId=id3)" }], edges: [] })]
     ]);
-    const files = ["a.md", "b.md", "c.md"].map((path) => new MockTFile(path));
+    const files = ["a.md", "b.md", "c.md", "board.canvas"].map((path) => new MockTFile(path));
+    files[3].extension = "canvas";
     let reads = 0;
 
     const plugin: any = new DidaFocusPlugin();
     plugin.refreshTaskView = () => { };
     plugin.app = {
         vault: {
-            getMarkdownFiles: () => files,
+            getMarkdownFiles: () => files.filter((file) => file.extension === "md"),
+            getFiles: () => files,
             cachedRead: async (file: MockTFile) => {
                 reads++;
                 return contents.get(file.path) || "";
@@ -77,6 +80,9 @@ async function run() {
     await plugin.updateDidaLinkIndexForFile(files[1]);
     const updated = await plugin.findFilesWithDidaId("id1");
     assert.deepEqual(updated.map((file: MockTFile) => file.path).sort(), ["a.md", "b.md"]);
+
+    const canvasMatches = await plugin.findFilesWithDidaId("id3");
+    assert.deepEqual(canvasMatches.map((file: MockTFile) => file.path), ["board.canvas"]);
 
     const missing = await plugin.findFilesWithDidaId("id-missing");
     assert.deepEqual(missing, []);

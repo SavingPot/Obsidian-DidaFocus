@@ -1,12 +1,12 @@
-import { App, Notice, Platform, setTooltip } from "obsidian";
+import { App, Notice, Platform } from "obsidian";
 import DidaFocusPlugin from "../main";
 import { DatePickerModal } from "../modals/DatePickerModal";
 import { TaskScheduleValue } from "../taskSchedule";
 import { resolveTaskIndex } from "../taskIndex";
 import { formatRelativeDayLabel } from "../relativeDate";
-import { summarizeTaskReminders } from "../taskReminders";
 import { DidaTask, INBOX_PROJECT_NAME } from "../types";
 import { setIconElement, setTextWithIcon, showToggleMenu } from "../utils";
+import { applyDetailPriorityButtonState, createDetailField, renderTaskDetailDateChip } from "./taskDetailFields";
 import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
 import { TaskMenuBase } from "./TaskMenuBase";
 import { ProjectPickerMenu } from "./ProjectPickerMenu";
@@ -197,21 +197,6 @@ export type TaskDetailsPanelOptions = {
     onMoreActions?: (event: MouseEvent) => void;
 };
 
-function priorityLabel(plugin: DidaFocusPlugin, priority: number): string {
-    if (priority === 5) return plugin.t("taskView.priorityHigh");
-    if (priority === 3) return plugin.t("taskView.priorityMedium");
-    if (priority === 1) return plugin.t("taskView.priorityLow");
-    return plugin.t("taskView.priorityNone");
-}
-
-function applyPriorityButtonState(plugin: DidaFocusPlugin, button: HTMLElement, priority: number) {
-    button.classList.remove("dida-priority-high", "dida-priority-medium", "dida-priority-low");
-    if (priority === 5) button.classList.add("dida-priority-high");
-    else if (priority === 3) button.classList.add("dida-priority-medium");
-    else if (priority === 1) button.classList.add("dida-priority-low");
-    button.setAttribute("aria-label", priorityLabel(plugin, priority));
-}
-
 type DetailPanelMenuItem = {
     label: string;
     checked?: boolean;
@@ -326,21 +311,9 @@ export class TaskDetailsPanel {
 
         // ---- 标题 ----
         const titleRow = container.createDiv("dida-task-detail-header");
-        const titleInput = titleRow.createEl("textarea", { cls: "dida-task-detail-title-input" });
+        const titleInput = createDetailField(titleRow, currentTask.title || "", plugin.t("taskView.detailTitlePlaceholder"), true);
         this.titleInput = titleInput;
-        titleInput.value = currentTask.title || "";
-        titleInput.placeholder = plugin.t("taskView.detailTitlePlaceholder");
-        titleInput.spellcheck = false;
-        titleInput.rows = 1;
-        const autoGrowTitle = () => {
-            titleInput.setCssStyles({ height: "auto" });
-            titleInput.setCssStyles({ height: `${Math.max(24, titleInput.scrollHeight)}px` });
-            this.relayout();
-        };
-        titleInput.addEventListener("input", autoGrowTitle);
-        // 必须在挂载时同步撑开：延后到 setTimeout 会先按单行高度绘制一帧再跳成多行，
-        // 同步刷新重绘时看起来就是文字闪一下。
-        autoGrowTitle();
+        titleInput.addEventListener("input", () => this.relayout());
 
         // ---- 描述（对齐滴答详情：紧跟在标题后） ----
         const contentRow = container.createDiv("dida-task-detail-content");
@@ -349,18 +322,9 @@ export class TaskDetailsPanel {
             this.contentField = "desc";
             contentValue = currentTask.desc || "";
         }
-        const contentTextarea = contentRow.createEl("textarea", { cls: "dida-task-detail-textarea" });
+        const contentTextarea = createDetailField(contentRow, contentValue, plugin.t("timeline.contentPlaceholder"), false, { minHeight: 32 });
         this.contentTextarea = contentTextarea;
-        contentTextarea.placeholder = plugin.t("timeline.contentPlaceholder");
-        contentTextarea.value = contentValue;
-        const autoGrowTextarea = () => {
-            contentTextarea.setCssStyles({ height: "auto" });
-            contentTextarea.setCssStyles({ height: `${Math.max(32, contentTextarea.scrollHeight)}px` });
-            this.relayout();
-        };
-        contentTextarea.addEventListener("input", autoGrowTextarea);
-        // 同标题：同步撑开，避免重建后先绘制塌缩状态导致文字闪。
-        autoGrowTextarea();
+        contentTextarea.addEventListener("input", () => this.relayout());
 
         // ---- 检查项 ----
         const checkSection = container.createDiv("dida-task-detail-check-items");
@@ -582,7 +546,7 @@ export class TaskDetailsPanel {
 
         const priorityBtn = footer.createEl("button", { cls: "dida-task-detail-priority-btn" });
         setIconElement(priorityBtn, "flag");
-        applyPriorityButtonState(plugin, priorityBtn, currentTask.priority || 0);
+        applyDetailPriorityButtonState(plugin, priorityBtn, currentTask.priority || 0);
         priorityBtn.onclick = (event) => {
             event.stopPropagation();
             this.openPriorityMenu(priorityBtn);
@@ -591,48 +555,7 @@ export class TaskDetailsPanel {
         const dateChip = footer.createEl("span", { cls: "dida-task-detail-date dida-clickable-date" });
         dateChip.setAttribute("aria-label", plugin.t("timeline.setDueDate"));
         const renderDateChip = () => {
-            dateChip.empty();
-            dateChip.removeClass("overdue", "today", "is-empty");
-            const dueValue = currentTask.dueDate || currentTask.startDate;
-            const dueDate = dueValue ? new Date(dueValue) : null;
-            if (!dueDate || Number.isNaN(dueDate.getTime())) {
-                dateChip.textContent = plugin.t("taskView.setDate");
-                dateChip.addClass("is-empty");
-                return;
-            }
-            const timeLabel = `${String(dueDate.getHours()).padStart(2, "0")}:${String(dueDate.getMinutes()).padStart(2, "0")}`;
-            const dayLabel = formatRelativeDayLabel(dueValue, {
-                language: plugin.getUiLanguage(),
-                translate: (key, params) => plugin.t(key, params),
-                style: plugin.settings.relativeDateStyle === "days" ? "days" : "weekday"
-            });
-            const startDate = currentTask.startDate ? new Date(currentTask.startDate) : null;
-            const isCrossDay = !!startDate
-                && !Number.isNaN(startDate.getTime())
-                && startDate.toDateString() !== dueDate.toDateString();
-            dateChip.textContent = isCrossDay
-                ? `${startDate!.getMonth() + 1}/${startDate!.getDate()}–${dueDate.getMonth() + 1}/${dueDate.getDate()}`
-                : currentTask.isAllDay
-                    ? (plugin.settings.hideAllDayTimeRange ? dayLabel : `${dayLabel} · ${plugin.t("schedule.allDay")}`)
-                    : `${dayLabel} ${timeLabel}`;
-            const todayStart = new Date();
-            todayStart.setHours(0, 0, 0, 0);
-            const compareDay = new Date(dueDate);
-            compareDay.setHours(0, 0, 0, 0);
-            if (currentTask.status !== 2 && compareDay.getTime() < todayStart.getTime()) {
-                dateChip.addClass("overdue");
-            } else if (compareDay.getTime() === todayStart.getTime()) {
-                dateChip.addClass("today");
-            }
-            const reminderSummary = summarizeTaskReminders(currentTask.reminders, {
-                isAllDay: currentTask.isAllDay === true,
-                translate: (key, params) => plugin.t(key, params)
-            });
-            if (reminderSummary) {
-                const bell = dateChip.createSpan({ cls: "dida-task-detail-reminder-icon" });
-                setIconElement(bell, "bell");
-                setTooltip(dateChip, reminderSummary);
-            }
+            renderTaskDetailDateChip(plugin, dateChip, currentTask, currentTask.status);
         };
         renderDateChip();
 
@@ -785,7 +708,7 @@ export class TaskDetailsPanel {
         const plugin = this.plugin;
         const current = this.task.priority || 0;
         const apply = async (value: number) => {
-            applyPriorityButtonState(plugin, anchor, value);
+            applyDetailPriorityButtonState(plugin, anchor, value);
             await this.options.onPriorityChange?.(this.task, value);
         };
         this.showPanelMenu(anchor, TASK_PRIORITY_MENU_OPTIONS.map(option => {

@@ -348,22 +348,30 @@ async function run() {
         settings: {
             tasks: [{ id: "deleted-local", didaId: "deletedremote", title: "云端已删除", status: 0, projectId: "p1", remoteDeleted: true }],
             reverseCompletionMeta: { deletedremote: { missingStreak: 3 } },
+            taskNoteSyncTargetBlockHeader: "> [!todo]"
         },
         isNoteSyncTaskLike() { return false; },
-        nativeTaskSyncManager: {
-            detectNativeTasks() {
-                return [{ hasLink: true, didaId: "deletedremote", isCompleted: false, lineNumber: 0 }];
-            }
-        },
+        taskNoteSyncManager: { editorFor() { return undefined; } },
         app: {
             vault: {
-                getMarkdownFiles() { return [{ path: "Daily.md" }]; },
+                getFiles() { return [{ path: "Daily.md", extension: "md", stat: { mtime: 1 } }]; },
+                getMarkdownFiles() { return [{ path: "Daily.md", extension: "md", stat: { mtime: 1 } }]; },
+                async cachedRead() { return deletedMarkdown; },
                 async read() { return deletedMarkdown; },
-                async modify(_file: any, content: string) { deletedMarkdown = content; }
-            }
+                async process(_file: any, update: (content: string) => string) {
+                    deletedMarkdown = update(deletedMarkdown);
+                    return deletedMarkdown;
+                }
+            },
+            workspace: { getLeavesOfType() { return []; } }
         },
+        t(key: string) { return key === "common.untitledTask" ? "无标题任务" : key; },
         async saveSettings() { }
     };
+    const { NativeTaskSyncManager } = require("../src/managers/NativeTaskSyncManager");
+    Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
+    (globalThis as any).window = { addEventListener() { } };
+    deletedPlugin.nativeTaskSyncManager = new NativeTaskSyncManager(deletedPlugin);
     await new SyncManager(withTestTranslator(deletedPlugin, "zh")).markCompletedNativeTasksWithLinks([]);
     assert.equal(deletedMarkdown, "> - [ ] 云端已删除 ⚪ 🗑️");
     assert.equal(deletedPlugin.settings.tasks.length, 0);
@@ -444,11 +452,11 @@ async function run() {
             return !this.isNoteSyncTaskLike(task);
         },
         nativeTaskSyncManager: {
-            detectNativeTasks() { return []; }
+            async projectStatuses() { return 0; }
         },
         app: {
             vault: {
-                getMarkdownFiles() { return []; }
+                getFiles() { return []; }
             },
             workspace: {
                 getLeavesOfType() { return []; }

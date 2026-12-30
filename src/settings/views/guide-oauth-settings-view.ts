@@ -14,14 +14,14 @@ export class GuideOAuthSettingsView extends AbstractSettingsView {
     }
 
     render(containerEl: HTMLElement): void {
-        new GuideSettingsView(this.app, this.plugin).render(containerEl);
+        // 独立包裹一层：OAuth 视图切换区域时会清空自己的容器并重绘，
+        // 用专属容器可以避免把下方的指南一起清掉。
+        const oauthSection = containerEl.createDiv({ cls: "dida-settings-oauth-section" });
+        new OAuthSettingsView(this.app, this.plugin).render(oauthSection);
 
         // 用固定高度的占位元素留白，避免 h3 外边距被 Obsidian 的样式/合并规则吃掉。
         containerEl.createDiv({ cls: "dida-settings-section-gap" });
 
-        // 独立包裹一层：OAuth 视图切换区域时会清空自己的容器并重绘，
-        // 用专属容器可以避免把上方的指南一起清掉。
-        const oauthSection = containerEl.createDiv({ cls: "dida-settings-oauth-section" });
-        new OAuthSettingsView(this.app, this.plugin).render(oauthSection);
+        new GuideSettingsView(this.app, this.plugin).render(containerEl);
     }
 }

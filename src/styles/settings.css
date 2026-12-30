@@ -59,6 +59,111 @@
     margin: 10px 0;
 }
 
+/* 「开始」页：OAuth 四步引导 */
+.dida-oauth-steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dida-space-12);
+    margin: var(--dida-space-12) 0;
+}
+
+.dida-oauth-step {
+    padding: var(--dida-space-12);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--dida-radius-10);
+    background: var(--background-primary);
+}
+
+.dida-oauth-step-head {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-8);
+    margin-bottom: var(--dida-space-4);
+}
+
+.dida-oauth-step-index {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    border-radius: 50%;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.dida-oauth-step-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-normal);
+}
+
+.dida-oauth-step-desc {
+    margin: 0 0 var(--dida-space-8);
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    line-height: 1.5;
+}
+
+.dida-oauth-step-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dida-space-4);
+}
+
+.dida-oauth-step-body > .setting-item {
+    padding: var(--dida-space-8) 0;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.dida-oauth-step-body > .setting-item:first-child {
+    padding-top: 0;
+    border-top: none;
+}
+
+.dida-oauth-link-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.dida-oauth-link-row .dida-settings-readonly-input {
+    flex: 1 1 220px;
+    width: auto;
+    min-width: 0;
+}
+
+.dida-oauth-link-row button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.dida-oauth-redirect {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dida-space-6);
+    margin-top: var(--dida-space-8);
+}
+
+.dida-oauth-hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.5;
+}
+
+.dida-oauth-failure-hint {
+    padding: var(--dida-space-6) var(--dida-space-8);
+    border-radius: var(--dida-radius-sm);
+    background: var(--background-secondary);
+}
+
 .dida-settings-inline-row {
     display: flex;
     align-items: center;
@@ -197,9 +302,9 @@
     margin-top: 0;
 }
 
-/* 设置页：指南与 OAuth 之间空出约几个段落的高度 */
+/* 设置页：指南与 OAuth 之间留出少量空白 */
 .dida-settings-section-gap {
-    height: 5em;
+    height: 2em;
     flex: 0 0 auto;
 }
 

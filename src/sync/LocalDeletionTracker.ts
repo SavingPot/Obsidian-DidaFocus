@@ -1,6 +1,10 @@
 import { App, normalizePath, TFile } from "obsidian";
 import { DidaFocusSettings, DidaTask, NativeTaskLinkRecord, SyncDeletionCandidate } from "../types";
 import { parseTaskLine } from "../taskLineFormat";
+import { cardTexts, openBoards } from "../editor/CanvasTasks";
+import { splitTaskLinks } from "../taskNoteBlock";
+import { parseNoteDocument, renderNoteDocument } from "../noteDocument";
+import { indexNoteFile, NoteFileIndex, notePathStem, readNoteFileIndex } from "./NoteFileIndex";
 
 interface LocalDeletionHost {
     settings: DidaFocusSettings;
@@ -113,7 +117,7 @@ export class LocalDeletionTracker {
         return (this.host.settings.tasks || []).find(task => task.didaId === didaId);
     }
 
-    async scan(): Promise<number> {
+    async scan(noteFiles: NoteFileIndex = new Map()): Promise<number> {
         const detected = new Map<string, SyncDeletionCandidate>();
         const detachedList = Array.isArray(this.host.settings.detachedSyncEntities) ? [...this.host.settings.detachedSyncEntities] : [];
         const detached = new Set(detachedList);
@@ -121,9 +125,45 @@ export class LocalDeletionTracker {
         const existing = new Map(this.list().map(candidate => [candidate.id, candidate]));
         const previousLinkIndex = this.linkIndex();
         const currentLinkIndex: DidaFocusSettings["nativeTaskLinkIndex"] = {};
+        const protectedLinks = new Set<string>();
+        const migratedLinks = new Set<string>();
+        let relinked = false;
+        const vault: any = this.app.vault;
 
-        for (const file of this.app.vault.getMarkdownFiles()) {
-            const content = await this.app.vault.cachedRead(file);
+        // Unsaved additions veto deletion, including drafts and open boards.
+        for (const leaf of this.app.workspace?.getLeavesOfType?.("markdown") || []) {
+            const view = leaf.view as any;
+            const content = view?.editor?.getValue?.();
+            if (typeof content !== "string") continue;
+            if (view.getMode && view.getMode() !== "source") continue;
+            for (const link of collectLinkedTasksFromContent(content)) protectedLinks.add(link.didaId);
+        }
+        for (const { texts } of openBoards(this.app)) {
+            for (const text of texts) {
+                for (const link of collectLinkedTasksFromContent(text)) protectedLinks.add(link.didaId);
+            }
+        }
+
+        const files: TFile[] = typeof vault.getFiles === "function"
+            ? vault.getFiles().filter((file: TFile) => file instanceof TFile && (file.extension === "md" || file.extension === "canvas"))
+            : vault.getMarkdownFiles();
+        for (const file of files) {
+            const rawContent = await this.app.vault.cachedRead(file);
+            let content = rawContent;
+            if (file.extension === "canvas") {
+                try { content = cardTexts(rawContent).join("\n"); }
+                catch { continue; }
+            } else {
+                if (rawContent.startsWith("---") && rawContent.includes("didaNoteId")) {
+                    indexNoteFile(noteFiles, file, rawContent);
+                }
+                const split = splitTaskLinks(rawContent, this.host.settings.taskNoteSyncTargetBlockHeader || "> [!todo]");
+                content = split.manualContent;
+                for (const id of split.generated) {
+                    protectedLinks.add(id);
+                    if (previousLinkIndex[id]?.path === file.path) migratedLinks.add(id);
+                }
+            }
             for (const link of collectLinkedTasksFromContent(content)) {
                 const remoteId = link.didaId;
                 const key = `task:${remoteId}`;
@@ -145,7 +185,7 @@ export class LocalDeletionTracker {
         for (const [remoteId, previous] of Object.entries(previousLinkIndex)) {
             const key = `task:${remoteId}`;
             const task = this.findLocalTask(remoteId);
-            if (!task || detached.has(key) || currentLinkIndex[remoteId]) continue;
+            if (!task || detached.has(key) || currentLinkIndex[remoteId] || protectedLinks.has(remoteId)) continue;
             const file = this.app.vault.getAbstractFileByPath(normalizePath(previous.path));
             detected.set(key, existing.get(key) || {
                 id: key,
@@ -163,8 +203,18 @@ export class LocalDeletionTracker {
         for (const record of this.host.settings.didaNoteSyncRecords || []) {
             const key = `note:${record.didaId}`;
             if (detached.has(key)) continue;
-            const file = record.path ? this.app.vault.getAbstractFileByPath(normalizePath(record.path)) : null;
-            if (file instanceof TFile) continue;
+            const matches = noteFiles.get(record.didaId) || [];
+            if (matches.length) {
+                if (matches.length === 1 && record.path !== matches[0].path) {
+                    if (!record.localFileStem && record.path) record.localFileStem = notePathStem(record.path);
+                    record.path = matches[0].path;
+                    relinked = true;
+                }
+                continue;
+            }
+            // A file without a verifiable ID at the recorded path may be a
+            // damaged note. Keep it out of the remote deletion review.
+            if (record.path && this.app.vault.getAbstractFileByPath(normalizePath(record.path)) instanceof TFile) continue;
             detected.set(key, existing.get(key) || {
                 id: key,
                 entityKind: "note",
@@ -180,7 +230,7 @@ export class LocalDeletionTracker {
         for (const task of this.host.settings.tasks || []) {
             if (!task.didaId || !task.hasLink || !task.linkPath) continue;
             const key = `task:${task.didaId}`;
-            if (detached.has(key) || currentLinkIndex[task.didaId]) continue;
+            if (detected.has(key) || detached.has(key) || currentLinkIndex[task.didaId] || protectedLinks.has(task.didaId)) continue;
             const path = normalizePath(task.linkPath);
             const file = this.app.vault.getAbstractFileByPath(path);
             let reason: SyncDeletionCandidate["reason"] | null = null;
@@ -208,10 +258,10 @@ export class LocalDeletionTracker {
         const nextLinkIndex = { ...previousLinkIndex, ...currentLinkIndex };
         Object.keys(nextLinkIndex).forEach(remoteId => {
             const taskExists = (this.host.settings.tasks || []).some(task => task.didaId === remoteId);
-            if (!taskExists && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
+            if ((migratedLinks.has(remoteId) || !taskExists) && !currentLinkIndex[remoteId]) delete nextLinkIndex[remoteId];
         });
         const next = [...detected.values()];
-        let changed = JSON.stringify(this.list()) !== JSON.stringify(next)
+        let changed = relinked || JSON.stringify(this.list()) !== JSON.stringify(next)
             || JSON.stringify(previousLinkIndex) !== JSON.stringify(nextLinkIndex);
         this.host.settings.syncDeletionCandidates = next;
         this.host.settings.nativeTaskLinkIndex = nextLinkIndex;
@@ -423,10 +473,14 @@ export class LocalDeletionTracker {
         if (!Array.isArray(this.host.settings.detachedSyncEntities)) this.host.settings.detachedSyncEntities = [];
         if (!this.host.settings.detachedSyncEntities.includes(key)) this.host.settings.detachedSyncEntities.push(key);
         if (candidate.entityKind === "note") {
-            const file = candidate.path ? this.app.vault.getAbstractFileByPath(normalizePath(candidate.path)) : null;
-            if (file instanceof TFile) {
-                const content = await this.app.vault.read(file);
-                await this.app.vault.modify(file, content.replace(/^dida[A-Za-z0-9]+:.*(?:\r?\n|$)/gm, ""));
+            const matches = (await readNoteFileIndex(this.app)).get(candidate.remoteId) || [];
+            if (matches.length === 1) {
+                await this.app.vault.process(matches[0], content => {
+                    const current = parseNoteDocument(content);
+                    return current.frontmatter.didaNoteId === candidate.remoteId
+                        ? renderNoteDocument({}, current.body, current.frontmatter)
+                        : content;
+                });
             }
             this.host.settings.didaNoteSyncRecords = (this.host.settings.didaNoteSyncRecords || []).filter(record => record.didaId !== candidate.remoteId);
         } else {

@@ -233,7 +233,7 @@ export function formatLinkedTaskLine(line: string, metadata: TaskLineMetadata, u
     return `${listMatch[1] || ""}${listMatch[2] || ""}${listMatch[3]} ${buildTaskLineBody(merged, untitledLabel)}${doneSuffix}`.trimEnd();
 }
 
-export function formatTaskLineFromTask(task: DidaTask, indent: string = "", quotePrefix: string = "", untitledLabel: string = "无标题任务"): string {
+export function formatTaskLineFromTask(task: DidaTask, indent: string = "", quotePrefix: string = "", untitledLabel: string = "无标题任务", options: { omitZeroPriority?: boolean } = {}): string {
     const tags = normalizeTaskTags(task.tags);
     return buildTaskLine({
         quotePrefix,
@@ -244,7 +244,7 @@ export function formatTaskLineFromTask(task: DidaTask, indent: string = "", quot
         startDate: task.startDate || null,
         dueDate: task.dueDate || null,
         isAllDay: task.isAllDay === true,
-        priority: task.priority || 0,
+        priority: options.omitZeroPriority && !task.priority ? undefined as any : (task.priority || 0),
         repeatFlag: task.repeatFlag || null,
         disconnected: false,
         projectName: task.projectName || null,
