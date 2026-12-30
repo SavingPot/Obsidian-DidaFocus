@@ -1,6 +1,7 @@
 import DidaFocusPlugin from "../main";
 import { MessageKey, MessageParams } from "../i18n";
 import { getVisibleViewport } from "../viewport";
+import { attachTaskDrag, suppressNextClickAfterDrag as suppressClickAfterGesture, TaskDragGestureHandlers } from "./taskDragGesture";
 import {
     clampMinutes,
     computeTimeGridResizeDates,
@@ -54,226 +55,18 @@ export class TimeBlockGestureController {
 
     /** 拖拽/缩放松手后的合成 click 吞掉，避免顺带触发块的点击行为。 */
     suppressNextClickAfterDrag() {
-        const handler = (event: MouseEvent) => {
-            event.preventDefault();
-            event.stopPropagation();
-            document.removeEventListener("click", handler, true);
-        };
-        document.addEventListener("click", handler, true);
-        window.setTimeout(() => document.removeEventListener("click", handler, true), 400);
+        suppressClickAfterGesture();
     }
 
     /**
-     * 时间块拖动 / 缩放的统一手势：
-     * - 鼠标：mousedown 立即开始（位移超过 threshold 才视为拖拽）。
-     * - 触摸：长按 longPressMs 后进入拖拽（震动 + 描边高亮作为「可拖」反馈），之后的
-     *   touchmove 才 preventDefault 阻止页面滚动；长按生效前先滑动视为页面滚动，本次手势取消。
-     *   长按期间吞掉 contextmenu 并靠样式禁用文本选择，避免系统长按（约 500ms）选字/弹菜单
-     *   抢走手势，导致「长按太久了反而拖不动」。
-     * 回调坐标统一为视口坐标 { x, y }。
+     * 时间块拖动 / 缩放的手势入口（委托给共享的 `attachTaskDrag`，日视图与时间线保持同一手势语义）。
      */
     attachBlockDrag(
         el: HTMLElement,
-        handlers: {
-            allow: (target: HTMLElement, event: Event) => boolean;
-            down: (point: { x: number; y: number }) => void;
-            move: (point: { x: number; y: number }) => void;
-            up: (point: { x: number; y: number }, dragged: boolean) => void;
-            cancel: () => void;
-            threshold?: number;
-            longPressMs?: number;
-            touchSlop?: number;
-        },
+        handlers: TaskDragGestureHandlers,
         signal?: AbortSignal
     ): void {
-        const threshold = handlers.threshold ?? 5;
-        const longPressMs = handlers.longPressMs ?? 280;
-        const touchSlop = handlers.touchSlop ?? 10;
-
-        let mouseActive = false;
-        let mouseDragged = false;
-        let mouseStartX = 0;
-        let mouseStartY = 0;
-        let lastTouchAt = 0;
-        let onKeyDown: ((event: KeyboardEvent) => void) | null = null;
-
-        const on = (type: string, listener: (event: any) => void, options?: AddEventListenerOptions) => {
-            el.addEventListener(type, listener, { ...(options || {}), signal });
-        };
-
-        const onMouseMove = (event: MouseEvent) => {
-            if (!mouseActive) return;
-            if (!mouseDragged) {
-                if (Math.abs(event.clientX - mouseStartX) + Math.abs(event.clientY - mouseStartY) < threshold) return;
-                mouseDragged = true;
-            }
-            handlers.move({ x: event.clientX, y: event.clientY });
-        };
-        const endMouse = () => {
-            mouseActive = false;
-            document.removeEventListener("mousemove", onMouseMove);
-            document.removeEventListener("mouseup", onMouseUp);
-            if (onKeyDown) window.removeEventListener("keydown", onKeyDown, true);
-        };
-        const onMouseUp = (event: MouseEvent) => {
-            if (!mouseActive) return;
-            const wasDragged = mouseDragged;
-            endMouse();
-            handlers.up({ x: event.clientX, y: event.clientY }, wasDragged);
-            if (wasDragged) this.suppressNextClickAfterDrag();
-        };
-        on("mousedown", (event) => {
-            if (mouseActive || event.button !== 0) return;
-            // 触摸设备 tap 之后浏览器会补发一轮合成鼠标事件（mousedown/mouseup/click）：
-            // 它会把鼠标拖拽路径整套走一遍——时间块的 up 会保存设置并重建列表，把随后
-            // 长按要用的块节点在激活前换掉，表现为「点过之后（阴影还在时）长按拖不动」。
-            // 触摸拖拽由下方 touch 分支负责，忽略紧跟触摸的合成鼠标事件。
-            if (Date.now() - lastTouchAt < 800) return;
-            const target = event.target as HTMLElement | null;
-            if (!target || !handlers.allow(target, event)) return;
-            event.preventDefault();
-            mouseActive = true;
-            mouseDragged = false;
-            mouseStartX = event.clientX;
-            mouseStartY = event.clientY;
-            handlers.down({ x: event.clientX, y: event.clientY });
-            document.addEventListener("mousemove", onMouseMove);
-            document.addEventListener("mouseup", onMouseUp);
-            if (onKeyDown) window.addEventListener("keydown", onKeyDown, true);
-        });
-
-        let touchTracking = false;
-        let touchDragging = false;
-        let touchStartX = 0;
-        let touchStartY = 0;
-        let longPressTimer: number | null = null;
-
-        const clearLongPress = () => {
-            if (longPressTimer !== null) {
-                window.clearTimeout(longPressTimer);
-                longPressTimer = null;
-            }
-        };
-        // 手势期间在 window 捕获阶段拦截 contextmenu：Obsidian 核心监听在捕获阶段，
-        // 元素上的 bubble 拦截挡不住它；这里同时 preventDefault + stopImmediatePropagation，
-        // 阻止系统长按弹菜单 / 进入选字流程把手势从拖拽里抢走。桌面右键不受影响。
-        const touchContextMenuBlocker = (event: Event) => {
-            if (!el.isConnected) return;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-        };
-        const activateTouch = () => {
-            longPressTimer = null;
-            if (!touchTracking) return;
-            touchDragging = true;
-            el.classList.add("is-block-drag-armed");
-            // 长按即拖动：块内正在编辑的标题先失焦提交，否则它会长期保持聚焦
-            // （点按标题进入编辑后焦点不会自己释放），后续长按全被当成编辑手势拖不动。
-            const activeEl = document.activeElement as HTMLElement | null;
-            if (activeEl && activeEl !== el && el.contains(activeEl) && activeEl.isContentEditable) {
-                activeEl.blur();
-            }
-            // 长按达标立即给触感反馈，用户不必继续等系统长按（约 500ms 后系统开始选字/弹菜单，
-            // 反而会把手势抢走）。不支持 Vibration API 时静默跳过，视觉高亮兜底。
-            try { navigator.vibrate?.(8); } catch (e) { }
-            // 部分 WebView 无视 user-select，长按仍可能起选；激活时顺手清掉已有选区
-            try { window.getSelection()?.removeAllRanges(); } catch (e) { }
-            window.addEventListener("contextmenu", touchContextMenuBlocker, true);
-            handlers.down({ x: touchStartX, y: touchStartY });
-        };
-        const resetTouch = () => {
-            clearLongPress();
-            touchTracking = false;
-            touchDragging = false;
-            el.classList.remove("is-block-drag-armed");
-            window.removeEventListener("contextmenu", touchContextMenuBlocker, true);
-            if (onKeyDown) window.removeEventListener("keydown", onKeyDown, true);
-        };
-
-        // 电脑端拖动 / 缩放任务时按 Esc 直接取消本次手势（不落定、不保存）。
-        // 监听放在 window 捕获阶段，尽量抢在 Obsidian 的全局 Esc 处理之前。
-        onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== "Escape" && event.keyCode !== 27) return;
-            if (!mouseActive && !touchTracking) return;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            if (mouseActive) {
-                endMouse();
-                handlers.cancel();
-                this.suppressNextClickAfterDrag();
-                return;
-            }
-            const wasDragging = touchDragging;
-            resetTouch();
-            if (wasDragging) handlers.cancel();
-            this.suppressNextClickAfterDrag();
-        };
-
-        // 触摸手势进行中（含刚进入拖拽）吞掉系统 contextmenu：Android 长按约 500ms 弹菜单/
-        // 选字并震动，会打断拖拽。桌面右键不受影响。
-        on("contextmenu", (event) => {
-            if (!touchTracking) return;
-            event.preventDefault();
-            event.stopPropagation();
-        });
-
-        // 长按拖拽期间禁止起选：个别 WebView 对 contenteditable / 文本节点会无视
-        // 父级 user-select，仍启动系统选字并打断手势。
-        on("selectstart", (event) => {
-            if (!touchTracking) return;
-            event.preventDefault();
-        });
-
-        on("touchstart", (event) => {
-            lastTouchAt = Date.now();
-            if (touchTracking || event.touches.length !== 1) return;
-            const target = event.target as HTMLElement | null;
-            if (!target || !handlers.allow(target, event)) return;
-            const touch = event.touches[0];
-            touchTracking = true;
-            touchDragging = false;
-            touchStartX = touch.clientX;
-            touchStartY = touch.clientY;
-            if (onKeyDown) window.addEventListener("keydown", onKeyDown, true);
-            if (longPressMs <= 0) activateTouch();
-            else longPressTimer = window.setTimeout(activateTouch, longPressMs);
-        }, { passive: true });
-
-        on("touchmove", (event) => {
-            if (!touchTracking) return;
-            const touch = event.touches[0];
-            if (!touch) return;
-            if (!touchDragging) {
-                if (Math.abs(touch.clientX - touchStartX) + Math.abs(touch.clientY - touchStartY) > touchSlop) {
-                    // 长按未生效先滑动 = 用户在滚动页面，本次不拖拽。
-                    resetTouch();
-                }
-                return;
-            }
-            event.preventDefault();
-            handlers.move({ x: touch.clientX, y: touch.clientY });
-        }, { passive: false });
-
-        on("touchend", (event) => {
-            if (!touchTracking) return;
-            const wasDragging = touchDragging;
-            const touch = event.changedTouches[0];
-            const point = touch
-                ? { x: touch.clientX, y: touch.clientY }
-                : { x: touchStartX, y: touchStartY };
-            resetTouch();
-            if (!wasDragging) return;
-            event.preventDefault();
-            handlers.up(point, true);
-            this.suppressNextClickAfterDrag();
-        }, { passive: false });
-
-        on("touchcancel", () => {
-            if (!touchTracking) return;
-            const wasDragging = touchDragging;
-            resetTouch();
-            if (wasDragging) handlers.cancel();
-        });
+        attachTaskDrag(el, handlers, signal);
     }
 
     calculateMinutesFromY(clientY: number, gridRect: DOMRect, startHour: number = 0): number {

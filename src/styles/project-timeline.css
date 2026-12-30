@@ -1,0 +1,641 @@
+/* 项目时间线视图（ProjectTimelineModal）：窗口骨架复用 .dida-timeline-custom-window，以下为专属样式。 */
+
+.dida-timeline-custom-window.dida-project-timeline-window {
+    width: min(1320px, calc(100vw - 40px));
+    max-width: calc(100vw - 40px);
+    height: min(860px, 88vh);
+    max-height: 88vh;
+    user-select: none;
+}
+
+.dida-timeline-custom-window-overlay.dida-pt-overlay {
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.dida-timeline-custom-window.dida-project-timeline-window .dida-project-timeline-content {
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    background: var(--background-primary);
+}
+
+.dida-project-timeline-window .dida-pt-window-header {
+    padding: 12px 16px;
+    flex: 0 0 auto;
+}
+
+.dida-project-timeline-window .dida-pt-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 6px;
+}
+
+.dida-project-timeline-window button.dida-pt-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-normal);
+    cursor: pointer;
+    font-weight: 500;
+    border-radius: 6px;
+    padding: 0;
+    margin: 0;
+}
+
+.dida-project-timeline-window button.dida-pt-btn svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-project-timeline-window button.dida-pt-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+    box-shadow: none;
+}
+
+.dida-pt-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--background-modifier-border);
+    background: var(--background-primary);
+}
+
+.dida-pt-toolbar-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.dida-pt-toolbar-spacer {
+    flex: 1 1 auto;
+}
+
+.dida-project-timeline-window button.dida-pt-icon-btn {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
+}
+
+.dida-project-timeline-window button.dida-pt-text-btn {
+    height: 30px;
+    min-width: 44px;
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+.dida-project-timeline-window button.dida-pt-project-btn {
+    height: 30px;
+    min-height: 30px;
+    max-width: 220px;
+    padding: 0 10px;
+    font-size: 12px;
+    background: var(--background-secondary);
+}
+
+.dida-project-timeline-window button.dida-pt-project-btn:hover {
+    background: var(--background-modifier-hover);
+}
+
+.dida-pt-project-btn-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.dida-pt-project-btn-icon,
+.dida-pt-project-btn-chevron {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+}
+
+.dida-pt-project-btn-chevron svg {
+    width: 13px;
+    height: 13px;
+}
+
+.dida-pt-scale-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--background-secondary);
+}
+
+.dida-project-timeline-window button.dida-pt-scale-btn {
+    height: 30px;
+    min-width: 38px;
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.dida-project-timeline-window button.dida-pt-scale-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.dida-project-timeline-window button.dida-pt-scale-btn.is-active,
+.dida-project-timeline-window button.dida-pt-scale-btn.is-active:hover {
+    background: var(--background-primary);
+    color: var(--text-normal);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.dida-pt-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    position: relative;
+    -webkit-overflow-scrolling: touch;
+}
+
+.dida-pt-canvas {
+    position: relative;
+}
+
+.dida-pt-axis-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    height: 70px;
+    background: var(--background-primary);
+    border-bottom: 1px solid var(--background-modifier-border);
+    box-sizing: border-box;
+}
+
+.dida-pt-axis-corner {
+    position: sticky;
+    left: 0;
+    z-index: 21;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    padding: 0 12px 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    background: var(--background-primary);
+    border-right: 1px solid var(--background-modifier-border);
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+.dida-pt-axis-header-track {
+    position: relative;
+    height: 100%;
+    flex-shrink: 0;
+}
+
+.dida-pt-axis-month-band {
+    position: relative;
+    width: 100%;
+    height: 30px;
+    border-bottom: 1px solid var(--background-modifier-border);
+    box-sizing: border-box;
+}
+
+.dida-pt-axis-month {
+    position: absolute;
+    top: 0;
+    height: 30px;
+    line-height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-normal);
+    border-right: 1px solid var(--background-modifier-border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-sizing: border-box;
+}
+
+.dida-pt-axis-col-band {
+    position: relative;
+    width: 100%;
+    height: 40px;
+}
+
+.dida-pt-axis-col {
+    position: absolute;
+    top: 0;
+    height: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-right: 1px solid var(--dida-pt-grid-day-line, rgba(128, 128, 128, 0.14));
+    color: var(--text-muted);
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.dida-pt-axis-col-main {
+    font-size: 12px;
+    line-height: 14px;
+    white-space: nowrap;
+}
+
+.dida-pt-axis-col-sub {
+    font-size: 10px;
+    line-height: 12px;
+    white-space: nowrap;
+}
+
+.dida-pt-axis-col-sub:empty {
+    display: none;
+}
+
+.dida-pt-axis-col.is-weekend {
+    background: rgba(128, 128, 128, 0.05);
+}
+
+.dida-pt-axis-col.is-today {
+    background: var(--background-modifier-hover);
+}
+
+.dida-pt-axis-col.is-today .dida-pt-axis-col-main {
+    color: var(--text-accent);
+    font-weight: 700;
+}
+
+.dida-pt-project-rows {
+    position: relative;
+}
+
+.dida-pt-project-row {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--background-modifier-border);
+    box-sizing: border-box;
+}
+
+.dida-pt-project-label {
+    position: sticky;
+    left: 0;
+    z-index: 8;
+    align-self: stretch;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    background: var(--background-primary);
+    border-right: 1px solid var(--background-modifier-border);
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.dida-pt-project-label:hover {
+    background: var(--background-secondary);
+}
+
+.dida-pt-label-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    flex: 0 0 14px;
+    color: var(--text-muted);
+}
+
+.dida-pt-label-chevron svg {
+    width: 13px;
+    height: 13px;
+}
+
+.dida-pt-label-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    flex: 0 0 18px;
+}
+
+.dida-pt-label-icon svg {
+    width: 15px;
+    height: 15px;
+}
+
+.dida-pt-label-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-normal);
+}
+
+.dida-pt-label-count {
+    flex: 0 0 auto;
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: 9px;
+    color: var(--text-muted);
+    background: var(--background-secondary);
+}
+
+.dida-pt-project-label:hover .dida-pt-label-count {
+    background: var(--background-modifier-hover);
+}
+
+.dida-pt-project-track {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.dida-pt-track-bg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 0;
+    pointer-events: none;
+    --dida-pt-grid-day-line: rgba(128, 128, 128, 0.12);
+}
+
+.dida-pt-bg-weekend {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgba(128, 128, 128, 0.07);
+    pointer-events: none;
+}
+
+.dida-pt-bg-today {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgba(110, 120, 240, 0.07);
+    border-left: 1px solid rgba(110, 120, 240, 0.45);
+    border-right: 1px solid rgba(110, 120, 240, 0.25);
+    box-sizing: border-box;
+    pointer-events: none;
+}
+
+.dida-pt-bg-col-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--background-modifier-border);
+    pointer-events: none;
+}
+
+.dida-pt-bar {
+    position: absolute;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    border-radius: 6px;
+    background-color: var(--dida-pt-bar-bg, var(--background-secondary));
+    color: var(--dida-pt-bar-text, var(--text-normal));
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    box-sizing: border-box;
+    overflow: hidden;
+    box-shadow: none;
+}
+
+.dida-pt-bar:hover {
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.theme-dark .dida-project-timeline-window .dida-pt-bar {
+    background-color: var(--dida-pt-bar-dark-bg, var(--background-secondary));
+    color: var(--dida-pt-bar-dark-text, var(--text-normal));
+    box-shadow: none;
+}
+
+.theme-dark .dida-project-timeline-window .dida-pt-bar:hover {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.theme-dark .dida-pt-bg-weekend {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.dida-pt-bar.is-completed {
+    opacity: 0.35;
+}
+
+.dida-pt-bar.dida-pt-bar-draft {
+    z-index: 4;
+    cursor: default;
+    box-shadow: 0 0 0 2px var(--interactive-accent);
+    overflow: hidden;
+}
+
+.dida-pt-bar-draft-meta {
+    flex: 0 0 auto;
+    padding-left: 8px;
+    font-size: 10px;
+    line-height: 16px;
+    opacity: 0.72;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.dida-pt-bar-draft-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0 8px;
+    font-size: 12px;
+    line-height: 18px;
+    outline: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    cursor: text;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+.dida-pt-bar-draft-title:empty::before {
+    content: attr(data-placeholder);
+    color: var(--text-muted);
+    opacity: 0.8;
+    pointer-events: none;
+}
+
+.dida-pt-bar.is-all-day {
+    cursor: grab;
+}
+
+.dida-pt-bar.is-continues-before {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+}
+
+.dida-pt-bar.is-continues-after {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.dida-pt-bar.is-details-open,
+.dida-pt-bar.is-block-drag-armed {
+    box-shadow: 0 0 0 2px var(--interactive-accent);
+}
+
+.dida-pt-bar.is-gesture-dragging {
+    z-index: 2;
+    cursor: grabbing;
+    opacity: 0.96;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), 0 0 0 1.5px var(--interactive-accent);
+}
+
+.dida-pt-bar-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0 12px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
+}
+
+.dida-pt-bar-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 12px;
+    cursor: ew-resize;
+    touch-action: none;
+    z-index: 2;
+    pointer-events: auto;
+}
+
+.dida-pt-bar-handle-start {
+    left: 0;
+}
+
+.dida-pt-bar-handle-due {
+    right: 0;
+}
+
+.dida-pt-bar-handle::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: 0;
+}
+
+.dida-pt-bar:hover .dida-pt-bar-handle::after,
+.dida-pt-bar-handle.is-block-drag-armed::after {
+    opacity: 0.45;
+}
+
+.dida-pt-select-preview {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent, #ffffff);
+    font-size: 11px;
+    box-sizing: border-box;
+    opacity: 0.88;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.dida-pt-drag-badge {
+    position: absolute;
+    z-index: 4;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.dida-pt-drop-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--interactive-accent);
+    z-index: 3;
+    pointer-events: none;
+}
+
+.dida-pt-empty-projects {
+    position: relative;
+    padding: 36px 20px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: left;
+    box-sizing: border-box;
+}
+
+@media (max-width: 760px) {
+    .dida-timeline-custom-window.dida-project-timeline-window {
+        width: calc(100vw - 10px);
+        max-width: calc(100vw - 10px);
+        height: calc(var(--dida-viewport-height, 100vh) - 10px);
+        max-height: calc(var(--dida-viewport-height, 100vh) - 10px);
+    }
+
+    .dida-pt-toolbar {
+        padding: 8px 10px;
+        gap: 6px;
+    }
+
+    .dida-project-timeline-window button.dida-pt-project-btn {
+        max-width: 150px;
+    }
+}
+
+.is-mobile .dida-timeline-custom-window.dida-project-timeline-window {
+    width: calc(100vw - 8px);
+    max-width: calc(100vw - 8px);
+    height: calc(var(--dida-viewport-height, 100vh) - 8px);
+    max-height: calc(var(--dida-viewport-height, 100vh) - 8px);
+}

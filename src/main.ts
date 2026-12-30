@@ -29,6 +29,7 @@ import { TaskSuggestionPopup } from './modals/TaskSuggestionPopup';
 import { DatePickerModal } from './modals/DatePickerModal';
 import { TimelineViewModal } from './modals/TimelineViewModal';
 import { QuadrantViewModal } from './modals/QuadrantViewModal';
+import { ProjectTimelineModal } from './modals/ProjectTimelineModal';
 import { DidaWebAppModal } from './modals/DidaWebAppModal';
 import { SyncFailureModal } from './modals/SyncFailureModal';
 import { SyncDeletionReviewModal } from './modals/SyncDeletionReviewModal';
@@ -223,6 +224,8 @@ export default class DidaFocusPlugin extends Plugin {
     /** 自动同步里颜色接口失败弹窗每次会话只弹一次，避免重复打扰；手动同步仍会展示。 */
     _colorFetchFailureModalShown: boolean = false;
     timelineRibbonIconEl: HTMLElement | null = null;
+    projectTimelineRibbonIconEl: HTMLElement | null = null;
+    projectTimelineModal: ProjectTimelineModal | null = null;
     webAppModal: DidaWebAppModal | null = null;
     isManualSyncing: boolean = false;
     _cachedTaskLeaf: any = null;
@@ -414,6 +417,9 @@ export default class DidaFocusPlugin extends Plugin {
         this.timelineRibbonIconEl = this.addRibbonIcon("calendar-check", this.t("cmd.ribbonTimeline"), () => {
             this.showTimelineView();
         });
+        this.projectTimelineRibbonIconEl = this.addRibbonIcon("calendar-range", this.t("cmd.ribbonProjectTimeline"), () => {
+            this.showProjectTimelineView();
+        });
         this.addRibbonIcon("layout-grid", this.t("cmd.ribbonQuadrant"), () => {
             this.showQuadrantView();
         });
@@ -454,6 +460,14 @@ export default class DidaFocusPlugin extends Plugin {
             name: this.t('cmd.showTimeline'),
             callback: () => {
                 this.showTimelineView();
+            }
+        });
+
+        this.addCommand({
+            id: 'show-project-timeline-view',
+            name: this.t('cmd.showProjectTimeline'),
+            callback: () => {
+                this.showProjectTimelineView();
             }
         });
 
@@ -536,6 +550,8 @@ export default class DidaFocusPlugin extends Plugin {
     async onunload() {
         this.webAppModal?.close();
         this.webAppModal = null;
+        this.projectTimelineModal?.close();
+        this.projectTimelineModal = null;
         this.releaseViewportSync();
         this.taskViewDockPluginUnloading = true;
         if (this.taskViewDockPersistTimer !== null) {
@@ -675,6 +691,7 @@ export default class DidaFocusPlugin extends Plugin {
         if (!this.settings.projectIcons || typeof this.settings.projectIcons !== "object") this.settings.projectIcons = {};
         if (!Array.isArray(this.settings.hiddenProjectKeys)) this.settings.hiddenProjectKeys = [];
         if (this.settings.showTimelineEntry === undefined) this.settings.showTimelineEntry = true;
+        if (this.settings.showProjectTimelineEntry === undefined) this.settings.showProjectTimelineEntry = true;
         if (this.settings.showPomodoroEntry === undefined) this.settings.showPomodoroEntry = true;
         if (!["all", "visible", "custom"].includes(this.settings.taskNoteSyncProjectScope)) this.settings.taskNoteSyncProjectScope = "all";
         if (!Array.isArray(this.settings.taskNoteSyncProjectKeys)) this.settings.taskNoteSyncProjectKeys = [];
@@ -3486,6 +3503,29 @@ export default class DidaFocusPlugin extends Plugin {
         if (this.timelineRibbonIconEl) {
             this.timelineRibbonIconEl.style.display = (!Platform.isMobile && this.settings.showTimelineEntry !== false) ? "" : "none";
         }
+        if (this.projectTimelineRibbonIconEl) {
+            this.projectTimelineRibbonIconEl.style.display = (!Platform.isMobile && this.settings.showProjectTimelineEntry !== false) ? "" : "none";
+        }
+    }
+
+    showProjectTimelineView() {
+        if (!this.isPluginActivated) {
+            this.checkPluginStatusAndNotify();
+            return;
+        }
+        if (this.projectTimelineModal && this.projectTimelineModal.isOpen) {
+            this.projectTimelineModal.open();
+            return;
+        }
+        this.projectTimelineModal?.close();
+        let modal: ProjectTimelineModal;
+        modal = new ProjectTimelineModal(this.app, this, {
+            onClose: () => {
+                if (this.projectTimelineModal === modal) this.projectTimelineModal = null;
+            }
+        });
+        this.projectTimelineModal = modal;
+        modal.open();
     }
 
     showTimelineView() {
@@ -4795,7 +4835,7 @@ export default class DidaFocusPlugin extends Plugin {
                             new Notice(this.t("notice.taskAlreadySyncedInfo"), 3000);
                         } else {
                             let title = content;
-                            title = title.replace(/📅\s*\d{4}-\d{2}-\d{2}/g, "").trim();
+                            title = title.replace(/📅\s*\d{4}-\d{2}-\d{2}(?:\s*→\s*\d{4}-\d{2}-\d{2})?/g, "").trim();
                             title = title.replace(/\[🔗[^\]]*\]\([^)]*\)/g, "").trim();
                             title = title.replace(/\[[^\]]*\]\([^)]*\)/g, "").trim();
                             title = title.replace(/\s+/g, " ").trim();
@@ -4904,7 +4944,7 @@ export default class DidaFocusPlugin extends Plugin {
             if (match) {
                 const indent = match[1];
                 const content = match[2].trim();
-                const dateRegex = /📅\s*\d{4}-\d{2}-\d{2}/;
+                const dateRegex = /📅\s*\d{4}-\d{2}-\d{2}(?:\s*→\s*\d{4}-\d{2}-\d{2})?/;
                 const hasDate = dateRegex.test(content);
                 const linkRegex = /\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=([^)]+)\)/;
                 const linkMatch = content.match(linkRegex);
@@ -5034,7 +5074,7 @@ export default class DidaFocusPlugin extends Plugin {
                     // 去除 [🔗Dida](obsidian://...) 链接
                     cleanTitle = cleanTitle.replace(/\s*\[🔗Dida\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)\s*/g, "").trim();
                     // 去除 📅 日期后缀（防万一）
-                    cleanTitle = cleanTitle.replace(/\s*📅\s*\d{4}-\d{2}-\d{2}\s*/g, "").trim();
+                    cleanTitle = cleanTitle.replace(/\s*📅\s*\d{4}-\d{2}-\d{2}(?:\s*→\s*\d{4}-\d{2}-\d{2})?\s*/g, "").trim();
                     cleanTitle = cleanTitle.replace(/\s*\[[0-9]{1,2}:[0-9]{2}\s*-\s*[0-9]{1,2}:[0-9]{2}\]\s*/g, "").trim();
                     cleanTitle = cleanTitle.replace(/\s*🔁\s*every.*?(?=\s+(?:📅|🔴|🟡|🔵|⚪|🚩|🏷️?|\^)|$)/g, "").trim();
                     cleanTitle = cleanTitle.replace(/\s*🏷\uFE0F?(?:\s+#[^\s#]+)*\s*/g, " ").trim();

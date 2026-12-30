@@ -23,7 +23,7 @@ const STRIP_BLANK_TARGET_SCRIPT =
     'document.querySelectorAll(\'[target="_blank"]\').forEach(function(el){ el.removeAttribute("target"); });';
 
 /**
- * 滴答清单网页版独立浮窗：原生 Modal（黑色遮罩 + Esc scope + 点遮罩关闭）内嵌 `<webview>`。
+ * 滴答清单网页版独立浮窗：原生 Modal（黑色遮罩 + Esc scope + 点遮罩最小化）内嵌 `<webview>`。
  *
  * `<webview>` 复用 `app.getWebviewPartition()`（与 Web Viewer / Canvas 链接卡片同一 session），
  * 因此登录 Cookie 与 Web Viewer 共享，且不要求用户开启 Web Viewer 核心插件。
@@ -60,6 +60,7 @@ export class DidaWebAppModal extends Modal {
     onOpen() {
         this.containerEl.addClass("dida-webapp-modal-container");
         this.modalEl.addClass("dida-webapp-modal");
+        this.bindBackdropMinimize();
         this.setTitle(this.plugin.t("cmd.ribbonWebApp"));
 
         const headerEl = this.titleEl.parentElement;
@@ -169,6 +170,14 @@ export class DidaWebAppModal extends Modal {
         try {
             this.webviewEl?.focus();
         } catch (e) { }
+    }
+
+    private bindBackdropMinimize() {
+        this.containerEl.querySelector(".modal-bg")?.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            this.minimize();
+        }, true);
     }
 
     minimize() {

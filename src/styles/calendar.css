@@ -3681,7 +3681,8 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
     justify-content: flex-end;
 }
 
-.dida-calendar-toolbar .dida-calendar-color-mode-btn {
+.dida-calendar-toolbar .dida-calendar-color-mode-btn,
+.dida-pt-toolbar .dida-calendar-color-mode-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -3703,7 +3704,8 @@ iOS 是 callout）。contenteditable 标题保留可选中，否则手机上无�
     transition: border-color 0.15s ease, color 0.15s ease;
 }
 
-.dida-calendar-toolbar .dida-calendar-color-mode-btn:hover {
+.dida-calendar-toolbar .dida-calendar-color-mode-btn:hover,
+.dida-pt-toolbar .dida-calendar-color-mode-btn:hover {
     border-color: var(--background-modifier-border-hover);
     background: var(--background-secondary);
     color: var(--text-normal);

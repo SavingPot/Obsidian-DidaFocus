@@ -1,4 +1,6 @@
 import { DidaTask } from "./types";
+import { addDays } from "./dateUtils";
+import { calendarDayDiff } from "./relativeDate";
 
 export interface ParsedTaskLine {
     quotePrefix: string;
@@ -35,6 +37,7 @@ const DIDA_LINK_RE = /\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=([a-z
 const ANY_DIDA_LINK_RE = /\s*\[[^\]]*Dida[^\]]*\]\(obsidian:\/\/dida-task\?didaId=[a-zA-Z0-9]+\)\s*/g;
 const TIME_RANGE_RE = /\[(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\]/;
 const DUE_DATE_RE = /📅\s*(\d{4}-\d{2}-\d{2})/;
+const DUE_DATE_RANGE_RE = /📅\s*(\d{4}-\d{2}-\d{2})\s*→\s*(\d{4}-\d{2}-\d{2})/;
 const REPEAT_RE = /🔁\s*((?:every\s+.*?|(?:RRULE|ERULE|LUNAR):.*?))(?=\s+(?:📅|🔴|🟡|🔵|⚪|🚩|🏷️?|🗑️|\^)|$)/i;
 const PRIORITY_RE = /🔴|🟡|🔵|⚪/g;
 const DISCONNECTED_RE = /(?:^|\s)🗑️(?=\s|$)/;
@@ -89,6 +92,7 @@ export function parseTaskLine(line: string): ParsedTaskLine | null {
 
     const timeRangeMatch = body.match(TIME_RANGE_RE);
     const dueDateMatch = body.match(DUE_DATE_RE);
+    const dueDateRangeMatch = body.match(DUE_DATE_RANGE_RE);
     const repeatMatch = body.match(REPEAT_RE);
     const projectMatch = body.match(PROJECT_RE);
     const tagsMatch = body.match(TAGS_SECTION_RE);
@@ -107,8 +111,15 @@ export function parseTaskLine(line: string): ParsedTaskLine | null {
     let isAllDay = true;
 
     const bareDates = Array.from(body.matchAll(/\d{4}-\d{2}-\d{2}/g)).map(m => m[0]);
-    const dueDay = dueDateMatch ? dueDateMatch[1] : (bareDates.length >= 1 ? bareDates[bareDates.length - 1] : null);
-    const startDay = bareDates.length >= 2 ? bareDates[0] : dueDay;
+    let dueDay: string | null;
+    let startDay: string | null;
+    if (dueDateRangeMatch) {
+        startDay = dueDateRangeMatch[1];
+        dueDay = dueDateRangeMatch[2];
+    } else {
+        dueDay = dueDateMatch ? dueDateMatch[1] : (bareDates.length >= 1 ? bareDates[bareDates.length - 1] : null);
+        startDay = bareDates.length >= 2 ? bareDates[0] : dueDay;
+    }
 
     if (timeRangeMatch && dueDay) {
         const sh = parseInt(timeRangeMatch[1], 10);
@@ -121,14 +132,17 @@ export function parseTaskLine(line: string): ParsedTaskLine | null {
         dueDate = makeLocalDateTime(dueBase, eh, em);
         isAllDay = false;
     } else {
-        if (dueDay) dueDate = makeLocalDateTime(dueDay, 0, 0);
-        if (dueDay) startDate = dueDate;
+        if (dueDay) {
+            dueDate = makeLocalDateTime(dueDay, 0, 0);
+            startDate = startDay && startDay !== dueDay ? makeLocalDateTime(startDay, 0, 0) : dueDate;
+        }
         isAllDay = true;
     }
 
     let title = body
         .replace(ANY_DIDA_LINK_RE, " ")
         .replace(TIME_RANGE_RE, " ")
+        .replace(DUE_DATE_RANGE_RE, " ")
         .replace(DUE_DATE_RE, " ")
         .replace(TAGS_SECTION_RE, " ")
         .replace(REPEAT_RE, " ")
@@ -161,6 +175,25 @@ export function parseLinkedTaskLine(line: string): ParsedTaskLine | null {
     return synthesized?.didaId ? synthesized : null;
 }
 
+function resolveMetadataStartDate(parsed: ParsedTaskLine, metadata: TaskLineMetadata): string | null {
+    if (metadata.startDate !== undefined) return metadata.startDate;
+    if (metadata.dueDate === undefined) return parsed.startDate;
+    if (!metadata.dueDate) return null;
+    const prevDue = parsed.dueDate ? new Date(parsed.dueDate) : null;
+    const nextDue = new Date(metadata.dueDate);
+    const prevStart = parsed.startDate ? new Date(parsed.startDate) : null;
+    if (!prevDue || !prevStart || !Number.isFinite(prevDue.getTime()) || !Number.isFinite(prevStart.getTime()) || !Number.isFinite(nextDue.getTime())) {
+        return parsed.startDate;
+    }
+    const prevDueDay = formatDateOnly(parsed.dueDate);
+    const prevStartDay = formatDateOnly(parsed.startDate);
+    if (prevDueDay && prevDueDay === prevStartDay) {
+        // 单日行只改 dueDate：开始日按相同自然日差平移，避免旧开始日把新截止日拼成跨日范围
+        return formatLocalDateTime(addDays(prevStart, calendarDayDiff(nextDue, prevDue)));
+    }
+    return parsed.startDate;
+}
+
 function mergeTaskLineMetadata(parsed: ParsedTaskLine, metadata: TaskLineMetadata): ParsedTaskLine {
     const mergedTags = metadata.tags !== undefined ? normalizeTaskTags(metadata.tags) : parsed.tags;
     return {
@@ -169,7 +202,7 @@ function mergeTaskLineMetadata(parsed: ParsedTaskLine, metadata: TaskLineMetadat
         checkbox: metadata.checkbox !== undefined ? metadata.checkbox : parsed.checkbox,
         title: metadata.title !== undefined ? metadata.title : parsed.title,
         didaId: metadata.didaId !== undefined ? metadata.didaId : parsed.didaId,
-        startDate: metadata.startDate !== undefined ? metadata.startDate : parsed.startDate,
+        startDate: resolveMetadataStartDate(parsed, metadata),
         dueDate: metadata.dueDate !== undefined ? metadata.dueDate : parsed.dueDate,
         isAllDay: metadata.isAllDay !== undefined ? metadata.isAllDay : parsed.isAllDay,
         priority: metadata.priority !== undefined ? metadata.priority : parsed.priority,
@@ -259,12 +292,13 @@ function buildTaskLine(parts: ParsedTaskLine, untitledLabel: string = "无标题
 
 function formatMetadata(parts: ParsedTaskLine): string {
     const out: string[] = [];
+    const startDay = formatDateOnly(parts.startDate);
     const dueDay = formatDateOnly(parts.dueDate);
 
     if (!parts.isAllDay && parts.startDate && parts.dueDate) {
         out.push(`[${formatTime(parts.startDate)} - ${formatTime(parts.dueDate)}]`);
     }
-    if (dueDay) out.push(`📅 ${dueDay}`);
+    if (dueDay) out.push(startDay && startDay !== dueDay ? `📅 ${startDay} → ${dueDay}` : `📅 ${dueDay}`);
 
     const priority = formatPriority(parts.priority);
     if (priority) out.push(priority);

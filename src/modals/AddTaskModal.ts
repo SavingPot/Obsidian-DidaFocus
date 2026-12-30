@@ -5,12 +5,14 @@ import { TaskComposerExtras, TaskComposerModal, TaskCreateProject } from "./Task
 
 export type { TaskCreateProject } from "./TaskComposerModal";
 
-interface AddTaskModalOptions {
+export interface AddTaskModalOptions {
     plugin: DidaFocusPlugin;
     projects: TaskCreateProject[];
     defaultProjectId?: string;
     /** 传入 null 表示以「未设置日期」打开（日期筛选为「不限」时）；未传则沿用默认今天。 */
     defaultDate?: Date | null;
+    /** 预选排期（优先于 defaultDate）；显式传 null 表示以未设置日期打开。 */
+    defaultSchedule?: TaskScheduleInput | null;
     triggerElement?: HTMLElement | null;
     scopeElement?: HTMLElement | null;
     heading?: string;
@@ -49,6 +51,7 @@ export class AddTaskModal {
             projects: this.options.projects,
             defaultProjectId: this.options.defaultProjectId,
             defaultDate: this.options.defaultDate,
+            defaultSchedule: this.options.defaultSchedule,
             triggerElement: this.options.triggerElement || null,
             scopeElement: this.options.scopeElement || null,
             heading: this.options.heading,

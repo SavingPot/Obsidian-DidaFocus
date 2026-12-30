@@ -20,6 +20,13 @@ export interface TaskComposerExtras {
     tags: string[];
 }
 
+function normalizeComposerScheduleDate(value: unknown): string | null {
+    if (!value) return null;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+    if (typeof value === "string") return value;
+    return null;
+}
+
 let lastPointerPosition: { x: number; y: number; at: number } | null = null;
 let pointerTrackerInstalled = false;
 function trackPointerPosition(): void {
@@ -36,6 +43,8 @@ export interface TaskComposerModalOptions {
     projects: TaskCreateProject[];
     defaultProjectId?: string;
     defaultDate?: Date | null;
+    /** 预选排期（优先于 defaultDate）；显式传 null 表示以未设置日期打开。 */
+    defaultSchedule?: TaskScheduleInput | null;
     triggerElement?: HTMLElement | null;
     scopeElement?: HTMLElement | null;
     heading?: string;
@@ -68,6 +77,17 @@ export class TaskComposerModal {
     }
 
     private getInitialSchedule(): TaskScheduleInput | null {
+        if (this.options.defaultSchedule !== undefined) {
+            const input = this.options.defaultSchedule;
+            if (!input) return null;
+            return {
+                startDate: normalizeComposerScheduleDate(input.startDate),
+                dueDate: normalizeComposerScheduleDate(input.dueDate),
+                isAllDay: input.isAllDay !== false,
+                repeatFlag: input.repeatFlag || null,
+                ...(input.reminders !== undefined ? { reminders: input.reminders } : {})
+            };
+        }
         const defaultDate = this.options.defaultDate;
         if (defaultDate === null) return null;
         const date = defaultDate instanceof Date ? defaultDate : new Date();
