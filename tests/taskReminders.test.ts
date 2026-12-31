@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
     createTaskReminder,
     describeReminder,
+    filterTaskRemindersForSchedule,
     formatReminderTrigger,
     getReminderPresetOffsets,
     getReminderPresetOptions,
@@ -112,6 +113,50 @@ assert.deepEqual(
 // 已有提醒优先保留，不被自动规则覆盖
 const existing = [{ id: "x", trigger: "TRIGGER:-PT30M" }];
 assert.deepEqual(resolveTaskRemindersForSchedule(pointValue, existing, { autoReminderOnPointTime: true }), existing);
+
+// 时间点/全天任务上遗留的「结束时」提醒必须自动清理，避免与准时提醒在同一时刻重复触发
+const onTimeReminder = { id: "on", trigger: "TRIGGER:PT0S" };
+const endReminder = { id: "end", trigger: "TRIGGER;RELATED=END:PT0S" };
+assert.deepEqual(
+    filterTaskRemindersForSchedule([onTimeReminder, endReminder], pointValue).map(item => item.id),
+    ["on"],
+    "时间点任务（startDate=null）丢弃结束时提醒"
+);
+assert.deepEqual(
+    filterTaskRemindersForSchedule([onTimeReminder, endReminder], { ...pointValue, startDate: pointValue.dueDate }).map(item => item.id),
+    ["on"],
+    "滴答 start == due 的单点时间同样丢弃结束时提醒"
+);
+assert.deepEqual(
+    filterTaskRemindersForSchedule([onTimeReminder, endReminder], { startDate: new Date(2026, 6, 1, 0, 0), dueDate: new Date(2026, 6, 3, 0, 0), isAllDay: true }).map(item => item.id),
+    ["on"],
+    "全天任务丢弃结束时提醒"
+);
+assert.deepEqual(
+    filterTaskRemindersForSchedule([onTimeReminder, endReminder], rangeValue).map(item => item.id),
+    ["on", "end"],
+    "真实时间段保留结束时提醒"
+);
+assert.deepEqual(
+    resolveTaskRemindersForSchedule(pointValue, [onTimeReminder, endReminder], {}).map(item => item.id),
+    ["on"],
+    "调整成时间点任务后保留普通提醒、清掉结束时提醒"
+);
+assert.deepEqual(
+    resolveTaskRemindersForSchedule(pointValue, [endReminder], {}),
+    [],
+    "只有结束时提醒的时间点任务清理后不残留"
+);
+assert.deepEqual(
+    resolveTaskRemindersForSchedule(pointValue, [endReminder], { autoReminderOnPointTime: true }).map(item => item.trigger),
+    ["TRIGGER:PT0S"],
+    "清理后按自动提醒设置补回准时提醒，而不是结束时提醒"
+);
+assert.deepEqual(
+    resolveTaskRemindersForSchedule({ ...pointValue, reminders: [onTimeReminder, endReminder] }, [], {}).map(item => item.id),
+    ["on"],
+    "显式提交里残留的结束时提醒也按新日程过滤"
+);
 
 // 用户在日期选择器里显式给出提醒（含空数组）时，原样采用
 assert.deepEqual(

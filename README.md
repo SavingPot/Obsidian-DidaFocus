@@ -36,6 +36,8 @@
 
 把 Markdown 的 `- [ ]` 关联到滴答任务；或按日、周、月、年把任务写进你的笔记模板。也可以直接在正文插入 `didafocus` 代码块，把可交互的任务列表嵌进笔记，不用打开侧边栏。
 
+在实时预览或阅读视图里，单击任务旁的链接图标打开任务详情浮层，可直接编辑标题、描述、检查项、子任务、日期、优先级和清单，修改会自动保存。按住 Ctrl（macOS 用 Cmd）单击链接或属性 chip，或点击详情标题栏右侧的侧边栏按钮，可在侧边栏定位任务。
+
 要创建子任务，请先在“同步”设置中开启“根据缩进创建子任务”，再同步或关联父任务，缩进其下方的 checkbox 并执行创建滴答任务。
 
 ![任务写入笔记的设置](./assets/readme/zh/note-settings.png)
@@ -134,7 +136,7 @@
 
 ## 支持
 
-欢迎提交 [Issue](https://github.com/SavingPot/Obsidian-DidaFocus/issues) 或 Pull Request。
+如果 DidaFocus 对你有帮助，欢迎在 [GitHub](https://github.com/SavingPot/Obsidian-DidaFocus) 上点个 Star。遇到问题或有改进建议，欢迎提交 [Issue](https://github.com/SavingPot/Obsidian-DidaFocus/issues) 或 Pull Request。
 
 ## 特别鸣谢
 

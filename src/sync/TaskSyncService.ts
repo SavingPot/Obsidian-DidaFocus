@@ -246,7 +246,7 @@ export class TaskSyncService {
         return before - this.plugin.settings.pendingSyncOperations.length;
     }
 
-    private async ensureRemoteInboxProjectId(): Promise<string> {
+    async ensureRemoteInboxProjectId(): Promise<string> {
         const cached = this.plugin.settings.remoteInboxProjectId;
         if (cached && cached !== "inbox" && cached.startsWith("inbox")) return cached;
 

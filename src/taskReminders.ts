@@ -133,6 +133,39 @@ export function serializeTaskRemindersForDida(value: unknown): string[] {
     return normalizeTaskReminders(value).map(reminder => reminder.trigger);
 }
 
+export interface ReminderScheduleShape {
+    startDate?: string | Date | null;
+    dueDate?: string | Date | null;
+    isAllDay?: boolean;
+}
+
+/**
+ * 「结束时」提醒是否适用于当前日程：只对非全天、开始与结束时刻不同（真正时间段）的任务有效。
+ * 时间点任务（无 startDate、start == due，或全天）没有独立的结束时刻，RELATED=END 会与准时提醒落在同一时刻。
+ */
+export function scheduleSupportsEndReminders(schedule: ReminderScheduleShape | null | undefined): boolean {
+    if (!schedule || schedule.isAllDay === true) return false;
+    if (!schedule.startDate || !schedule.dueDate) return false;
+    const start = new Date(schedule.startDate);
+    const due = new Date(schedule.dueDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(due.getTime())) return false;
+    return due.getTime() > start.getTime();
+}
+
+/** 按日程清洗提醒：时间点/全天任务自动丢弃「结束时」类提醒，其余提醒与 id 原样保留。 */
+export function filterTaskRemindersForSchedule(
+    reminders: unknown,
+    schedule: ReminderScheduleShape | null | undefined
+): TaskReminder[] {
+    const normalized = normalizeTaskReminders(reminders);
+    if (normalized.length === 0) return [];
+    if (scheduleSupportsEndReminders(schedule)) return normalized;
+    return normalized.filter(reminder => {
+        const info = parseReminderTriggerInfo(reminder.trigger);
+        return !!info && !info.relatedEnd;
+    });
+}
+
 export interface AutoReminderSettings {
     autoReminderOnPointTime?: boolean;
     autoReminderOnRangeStart?: boolean;
@@ -153,8 +186,8 @@ export function resolveTaskRemindersForSchedule(
     settings?: AutoReminderSettings | null
 ): TaskReminder[] {
     if (!value || !value.dueDate) return [];
-    if (value.reminders !== undefined) return normalizeTaskReminders(value.reminders);
-    const current = normalizeTaskReminders(existing);
+    if (value.reminders !== undefined) return filterTaskRemindersForSchedule(value.reminders, value);
+    const current = filterTaskRemindersForSchedule(existing, value);
     if (current.length > 0) return current;
     if (value.isAllDay) return [];
     const due = new Date(value.dueDate);

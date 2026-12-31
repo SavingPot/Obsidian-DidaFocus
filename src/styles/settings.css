@@ -331,6 +331,60 @@
     padding-top: 10px;
 }
 
+/* 指南页：支持卡片（Star / 反馈问题 / 提出建议） */
+.dida-guide-support {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dida-space-12);
+    margin: var(--dida-space-12) 0 var(--dida-space-16);
+    padding: var(--dida-space-16);
+    background: var(--background-secondary);
+    border-radius: var(--dida-radius-lg);
+    font-size: var(--font-ui-small);
+    line-height: 1.6;
+    color: var(--text-muted);
+}
+
+.dida-guide-support > div {
+    flex: 1 1 235px;
+}
+
+.dida-guide-support strong {
+    font-size: var(--font-ui-medium);
+    color: var(--text-normal);
+}
+
+.dida-guide-feedback {
+    display: flex;
+    gap: var(--dida-space-16);
+    margin-top: var(--dida-space-4);
+}
+
+.dida-guide-support a.dida-guide-star {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    padding: 6px 12px;
+    border-radius: var(--dida-radius-md);
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.dida-guide-star svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+    fill: currentColor;
+}
+
+.dida-guide-support a.dida-guide-star:hover {
+    background: var(--interactive-accent-hover);
+}
+
 /* 设置页：需要重新加载 Obsidian 才能生效的选项，追加显眼提示条 */
 .dida-settings-reload-note {
     display: flex;

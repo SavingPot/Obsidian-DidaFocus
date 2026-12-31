@@ -1,6 +1,7 @@
 import { Platform } from "obsidian";
 import type DidaFocusPlugin from "../main";
 import { ProjectMenuEntry, TaskMenuBase, addProjectMenuItems } from "./TaskMenuBase";
+import { TogglePopupController } from "../layerManager";
 
 export interface ProjectPickerMenuOptions {
     plugin: DidaFocusPlugin;
@@ -16,7 +17,7 @@ export interface ProjectPickerMenuOptions {
  * 单层清单选择浮层：与右键菜单「移动到」/ 创建任务输入框的清单项共用
  * `TaskMenuBase` + `addProjectMenuItems`，统一图标、勾选与当前项禁用样式。
  */
-const activeProjectPickerMenus = new WeakMap<HTMLElement, ProjectPickerMenu>();
+const projectPickerToggle = new TogglePopupController();
 
 export class ProjectPickerMenu extends TaskMenuBase {
     constructor(private options: ProjectPickerMenuOptions) {
@@ -24,24 +25,16 @@ export class ProjectPickerMenu extends TaskMenuBase {
     }
 
     protected onMenuClosed(): void {
-        if (activeProjectPickerMenus.get(this.options.anchor) === this) {
-            activeProjectPickerMenus.delete(this.options.anchor);
-        }
+        projectPickerToggle.clearActive(this.options.anchor);
         this.options.onClose?.();
     }
 
     open(): void {
         const { plugin, anchor } = this.options;
-        const active = activeProjectPickerMenus.get(anchor);
-        if (active) {
-            activeProjectPickerMenus.delete(anchor);
-            active.close();
-            return;
-        }
+        if (!projectPickerToggle.shouldOpen(anchor)) return;
         const projects = (this.options.projects || plugin.getAvailableProjectConfigs())
             .map((project) => ({ id: project.id || "inbox", name: project.name || "" }));
         const root = this.createRoot("dida-task-context-menu dida-task-project-picker-menu", anchor);
-        activeProjectPickerMenus.set(anchor, this);
         addProjectMenuItems(this, root, {
             projects,
             currentProjectId: this.options.currentProjectId || "",
@@ -60,5 +53,6 @@ export class ProjectPickerMenu extends TaskMenuBase {
             this.placeBelowAnchor(root, anchor);
         }
         this.activateRoot(root);
+        projectPickerToggle.setActive(anchor, () => this.close());
     }
 }

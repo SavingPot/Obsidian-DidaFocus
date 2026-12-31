@@ -1,3 +1,4 @@
+import { syntaxTree } from "@codemirror/language";
 import { Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { editorInfoField, MarkdownFileInfo, setIcon } from "obsidian";
@@ -14,7 +15,7 @@ type EditorInfo = MarkdownFileInfo | null | undefined;
 type OpenAction = (info: EditorInfo, lineNumber: number, event?: MouseEvent) => void;
 type UnlinkedClickAction = (info: EditorInfo, lineNumber: number, dom: NativeTaskActionDom) => void;
 type AddAction = (info: EditorInfo, lineNumber: number) => void | Promise<void>;
-type LocateAction = (info: EditorInfo, lineNumber: number) => void;
+type LocateAction = (info: EditorInfo, lineNumber: number, event?: MouseEvent) => void;
 
 interface ArmedAddState extends NativeTaskActionDom {
     lineNumber: number;
@@ -127,7 +128,7 @@ function buildDecorations(
             if (!seen.has(line.number)) {
                 seen.add(line.number);
                 const parsed = parseTaskLine(line.text);
-                if (parsed?.checkbox === " ") {
+                if (parsed?.checkbox === " " && !/code|frontmatter/i.test(syntaxTree(view.state).resolveInner(line.from, 1).name)) {
                     builder.add(line.to, line.to, Decoration.widget({
                         widget: new NativeTaskActionWidget(
                             line.number - 1,
@@ -264,7 +265,7 @@ export function createNativeTaskActionExtension(
             if (!parsed?.didaId) return false;
             event.preventDefault();
             event.stopPropagation();
-            onLocateLinkedTask(view.state.field(editorInfoField, false), line.number - 1);
+            onLocateLinkedTask(view.state.field(editorInfoField, false), line.number - 1, event);
             return true;
         }
     });

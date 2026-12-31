@@ -2,7 +2,7 @@ import { App, Platform, setTooltip } from "obsidian";
 import DidaFocusPlugin from "../main";
 import { setIconElement, translateRepeatFlag, attachBackdropDismiss } from "../utils";
 import { getVisibleViewport } from "../viewport";
-import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
+import { LAYER_Z, LayerHandle, layerManagerFor, TogglePopupController } from "../layerManager";
 import { formatMonthDay, formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, translateDefault, weekdayDate } from "../i18n";
 import { renderScheduleCalendar } from "./ScheduleCalendar";
 import {
@@ -25,7 +25,7 @@ import {
 } from "../taskSchedule";
 import { CompactRepeatSettings } from "./CompactRepeatSettings";
 import { getTimeGridDay } from "../timeGrid";
-import { createTaskReminder, describeReminder, getReminderPresetOptions, normalizeTaskReminders, parseReminderTriggerInfo } from "../taskReminders";
+import { createTaskReminder, describeReminder, filterTaskRemindersForSchedule, getReminderPresetOptions, normalizeTaskReminders, parseReminderTriggerInfo } from "../taskReminders";
 import type { ReminderPreset } from "../taskReminders";
 import type { TaskReminder } from "../taskReminders";
 
@@ -53,6 +53,7 @@ type PickerPopoverKind = "calendar" | "time" | "reminder";
 
 export class ScopedPopup {
     static activePopup: ScopedPopup | null = null;
+    private static toggleController = new TogglePopupController();
     triggerElement: HTMLElement | null;
     scopeElement: HTMLElement | null;
     overlay: HTMLElement | null = null;
@@ -76,13 +77,13 @@ export class ScopedPopup {
         this.disposers.push(dispose);
     }
 
+    private toggleKey() {
+        return this.triggerElement || this;
+    }
+
     open(render: (container: HTMLElement) => void): void {
-        const active = ScopedPopup.activePopup;
-        if (active && this.triggerElement && active.triggerElement === this.triggerElement) {
-            active.close();
-            return;
-        }
-        active?.close();
+        const key = this.toggleKey();
+        if (!ScopedPopup.toggleController.shouldOpen(key)) return;
         ScopedPopup.activePopup = this;
         const doc = this.triggerElement?.ownerDocument || this.scopeElement?.ownerDocument || document;
         if (this.withOverlay) this.overlay = doc.body.createDiv("dida-calendar-overlay dida-schedule-popup-layer");
@@ -108,8 +109,12 @@ export class ScopedPopup {
                 resize: () => this.position(),
                 closeOnWindowBlur: true,
                 closeOnVisibilityHidden: true,
-                onDismiss: () => this.close()
+                onDismiss: (reason) => {
+                    if (reason === "outside") ScopedPopup.toggleController.markDismissed(key);
+                    this.close();
+                }
             });
+            ScopedPopup.toggleController.setActive(key, () => this.close());
         } catch (error) {
             this.close();
             throw error;
@@ -185,6 +190,7 @@ export class ScopedPopup {
         this.overlay = null;
         this.container = null;
         if (ScopedPopup.activePopup === this) ScopedPopup.activePopup = null;
+        ScopedPopup.toggleController.clearActive(this.toggleKey());
         if (wasOpen) this.onClose?.();
     }
 }
@@ -436,11 +442,14 @@ export class TaskSchedulePicker {
 
     private getReminderPresets(): ReminderPreset[] {
         const isRange = this.state.mode === "range";
+        const allowEnd = isRange && !this.state.isAllDay;
         const presets = getReminderPresetOptions(this.state.isAllDay, isRange).slice();
-        // 远端 / 历史数据里不在预设档位里的提醒（例如 RELATED=END 的提前提醒）也列出来，方便取消。
+        // 远端 / 历史数据里不在预设档位里的提醒（例如 RELATED=END 的提前提醒）也列出来，方便取消；
+        // 但时间点/全天任务上的 RELATED=END 已经无效，不再列出来，直接由状态清洗掉。
         for (const reminder of this.state.reminders) {
             const info = parseReminderTriggerInfo(reminder.trigger);
             if (!info) continue;
+            if (info.relatedEnd && !allowEnd) continue;
             if (!presets.some(preset => preset.offsetMs === info.offsetMs && preset.relatedEnd === info.relatedEnd)) {
                 presets.unshift({ offsetMs: info.offsetMs, relatedEnd: info.relatedEnd });
             }
@@ -556,6 +565,10 @@ export class TaskSchedulePicker {
 
     private updateVisibility(): void {
         if (!this.root) return;
+        // 切到时间点 / 全天 / 取消排期时，清掉已不再适用的「结束时」提醒，避免只隐藏不禁用。
+        const currentReminders = this.state.reminders;
+        const validReminders = filterTaskRemindersForSchedule(currentReminders, taskScheduleStateToValue(this.state));
+        if (validReminders.length !== currentReminders.length) this.state.reminders = validReminders;
         this.root.toggleClass("is-unscheduled", !this.state.isScheduled);
         const isRange = this.state.mode === "range";
 

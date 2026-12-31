@@ -1,7 +1,7 @@
 import { IconName, Menu, Platform, setIcon } from "obsidian";
 import { formatWeekdayShort, MessageKey, MessageParams, ResolvedLanguage, translate, weekdayDate } from "./i18n";
 import { INBOX_PROJECT_NAME, LOCAL_PROJECT_NAME } from "./types";
-import { layerManager } from "./layerManager";
+import { layerManager, TogglePopupController } from "./layerManager";
 export { ensureTaskCompletedTime, formatCompletedTime, normalizeRemoteCompletedTime } from "./taskCompletion";
 export { ensureFocusedElementVisible, getMobileBottomInset, getVisibleViewport } from "./viewport";
 
@@ -157,8 +157,7 @@ export function attachBackdropDismiss(el: HTMLElement, close: () => void): void 
     }, true);
 }
 
-const MENU_REOPEN_WINDOW_MS = 400;
-const lastToggleMenuClose: { anchor: HTMLElement | null; at: number } = { anchor: null, at: 0 };
+const toggleMenuController = new TogglePopupController(400);
 
 const MENU_ANCHOR_GAP = 4;
 const MENU_VIEWPORT_MARGIN = 8;
@@ -207,18 +206,12 @@ export function showToggleMenu(
     build: (menu: Menu) => void,
     onVisibilityChange?: (open: boolean) => void
 ): void {
-    const now = Date.now();
-    const reopenTooSoon =
-        lastToggleMenuClose.anchor === anchor && now - lastToggleMenuClose.at < MENU_REOPEN_WINDOW_MS;
-    lastToggleMenuClose.anchor = null;
-    lastToggleMenuClose.at = 0;
-    if (reopenTooSoon) return;
+    if (!toggleMenuController.shouldOpen(anchor)) return;
 
     const menu = new Menu();
     build(menu);
     menu.onHide(() => {
-        lastToggleMenuClose.anchor = anchor;
-        lastToggleMenuClose.at = Date.now();
+        toggleMenuController.markDismissed(anchor);
         onVisibilityChange?.(false);
     });
     const rect = anchor.getBoundingClientRect();
@@ -227,7 +220,9 @@ export function showToggleMenu(
         menu.showAtPosition({ x: rect.left, y: rect.bottom + MENU_ANCHOR_GAP });
         elevateMenuAboveLayers(menu);
         if (!Platform.isMobile) keepMenuOffAnchor(menu, rect);
+        toggleMenuController.setActive(anchor, () => menu.hide());
     } catch (error) {
+        toggleMenuController.clearActive(anchor);
         onVisibilityChange?.(false);
         throw error;
     }

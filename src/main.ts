@@ -3,6 +3,7 @@ import { applyChinaHolidayCache, normalizeChinaHolidayCache } from './chinaHolid
 import { ChinaHolidayRefreshOutcome, ChinaHolidayHttpFetch, refreshChinaHolidayCache } from './chinaHolidayService';
 import { localizedProjectName, MessageKey, MessageParams, ResolvedLanguage, resolveUiLanguage, translate } from './i18n';
 import { DidaApiClient } from './api/DidaApiClient';
+import { DidaAttachmentReader } from './attachmentReader';
 import { RRuleParser } from './core/RRuleParser';
 import { createNativeTaskActionExtension } from './editor/NativeTaskActionExtension';
 import { addTodoPreviewActions, createTodoBlockExtension } from './editor/TodoBlockExtension';
@@ -20,7 +21,6 @@ import { UnifiedSyncEngine } from './sync/UnifiedSyncEngine';
 import { collectLinkedTasksFromContent, LocalDeletionTracker } from './sync/LocalDeletionTracker';
 import { DIDAFOCUS_SKILL_DOC } from './skills/didafocus-skill-doc';
 import { AddTaskModal } from './modals/AddTaskModal';
-import { LinkedTaskModal } from './modals/LinkedTaskModal';
 import { openAddTaskModal } from './modals/addTaskModalHost';
 import { CompletedTasksModal } from './modals/CompletedTasksModal';
 import { ProjectCreateModal } from './modals/ProjectCreateModal';
@@ -46,8 +46,8 @@ import { applyTaskScheduleValueToTask } from './taskHostActions';
 import { TaskScheduleValue } from './taskSchedule';
 import { applyParsedLineFieldChanges } from './markdownTaskFieldSync';
 import { insertNativeSubtaskLine, removeNativeTaskLine } from './nativeSubtaskProjection';
-import { normalizeDidaTaskCollapsedStates } from './taskTree';
-import { resolveTaskRemindersForSchedule } from './taskReminders';
+import { getDidaTaskTreeKey, normalizeDidaTaskCollapsedStates } from './taskTree';
+import { filterTaskRemindersForSchedule, resolveTaskRemindersForSchedule } from './taskReminders';
 import { TASK_DATE_FILTER_TAB_VALUES } from './taskDateFilter';
 import { archiveDeletedTaskInto, DIDA_TASK_STATUS_ABANDONED, isTaskAbandoned } from './taskStatus';
 import { buildCompletedTaskNode, buildPomodoroStartedEvent, DIDAFOCUS_POMODORO_STARTED_EVENT, DIDAFOCUS_TASK_COMPLETED_EVENT, DIDAFOCUS_TASK_UNCOMPLETED_EVENT, DidaTaskCompletedEvent, DidaTaskUncompletedEvent } from './eventOut';
@@ -66,8 +66,10 @@ import { addTaskPriorityMenuItems } from './views/priorityMenu';
 import { TASK_VIEW_TYPE, TaskView } from './views/TaskView';
 import { InlineTaskBlockChild } from './views/InlineTaskBlockView';
 import { buildInlineTaskBlockSnippet, INLINE_TASK_BLOCK_LANGUAGE } from './inlineTaskBlock';
-import { TaskStore } from './taskStore';
-import { LAYER_Z, layerManager } from './layerManager';
+import { TaskStore, TaskStoreDelta } from './taskStore';
+import { resolveTaskIndex } from './taskIndex';
+import { TaskDetailsPanel, TaskDetailsPopup } from './views/TaskDetailsPanel';
+import { LAYER_Z, layerManager, TogglePopupController } from './layerManager';
 
 const AUTO_SYNC_EDIT_PAUSE_MAX_MS = 36e4;
 const AUTO_SYNC_EDIT_RECHECK_MS = 6e4;
@@ -204,6 +206,7 @@ export default class DidaFocusPlugin extends Plugin {
     /** 任务数据的单一事实源：各任务展示面订阅它，按任务 key 增量刷新。 */
     taskStore: TaskStore = new TaskStore();
     apiClient: DidaApiClient;
+    attachmentReader: DidaAttachmentReader;
     syncManager: SyncManager;
     unifiedSyncEngine: UnifiedSyncEngine;
     localDeletionTracker: LocalDeletionTracker;
@@ -230,6 +233,12 @@ export default class DidaFocusPlugin extends Plugin {
     projectTimelineRibbonIconEl: HTMLElement | null = null;
     projectTimelineModal: ProjectTimelineModal | null = null;
     webAppModal: DidaWebAppModal | null = null;
+    private linkedTaskDetailsPopup: TaskDetailsPopup | null = null;
+    private linkedTaskDetailsTask: DidaTask | null = null;
+    private linkedTaskDetailsAnchor: HTMLElement | null = null;
+    private linkedTaskDetailsUnsubscribe: (() => void) | null = null;
+    private linkedTaskDetailsRefreshTimer: number | null = null;
+    private readonly linkedTaskDetailsToggle = new TogglePopupController();
     isManualSyncing: boolean = false;
     _cachedTaskLeaf: any = null;
     private noteRenameSyncTimer: number | null = null;
@@ -337,6 +346,7 @@ export default class DidaFocusPlugin extends Plugin {
         });
 
         this.apiClient = new DidaApiClient(this);
+        this.attachmentReader = new DidaAttachmentReader(this);
         this.syncManager = new SyncManager(this);
         if (!Platform.isMobile) {
             const { McpServerManager } = await import('./managers/McpServerManager');
@@ -392,12 +402,18 @@ export default class DidaFocusPlugin extends Plugin {
             if (!parsed || parsed.didaId) return;
             const cursor = { line: lineNumber, ch: line.length };
             return this.syncTaskToDidaList(editor, cursor, line, target);
-        }, (info, lineNumber) => {
+        }, (info, lineNumber, event) => {
             const editor = info?.editor;
             if (!editor) return;
             const line = editor.getLine(lineNumber);
             const parsed = parseTaskLine(line);
-            if (parsed?.didaId) this.openTaskDetails(parsed.didaId);
+            if (!parsed?.didaId) return;
+            if (event && (event.ctrlKey || event.metaKey)) {
+                void this.openTaskDetailsInView(parsed.didaId);
+            } else {
+                const target = event?.target;
+                this.openTaskDetails(parsed.didaId, target instanceof HTMLElement ? target.getBoundingClientRect() : null);
+            }
         }));
         this.registerEditorExtension(createTodoBlockExtension(this));
         this.registerMarkdownPostProcessor((el, ctx) => addTodoPreviewActions(this, el, ctx));
@@ -588,8 +604,10 @@ export default class DidaFocusPlugin extends Plugin {
             window.clearTimeout(this.noteRenameSyncTimer);
             this.noteRenameSyncTimer = null;
         }
+        this.closeLinkedTaskDetailsPopup();
         this.webAppModal?.close();
         this.webAppModal = null;
+        this.attachmentReader?.dispose();
         this.projectTimelineModal?.close();
         this.projectTimelineModal = null;
         this.releaseViewportSync();
@@ -715,6 +733,9 @@ export default class DidaFocusPlugin extends Plugin {
             if (t.content === undefined) t.content = "";
             if (t.desc === undefined) t.desc = "";
             if (t.items === undefined) t.items = [];
+            const hadReminders = Array.isArray(t.reminders) ? t.reminders.length : 0;
+            const cleanedReminders = filterTaskRemindersForSchedule(t.reminders, t);
+            if (cleanedReminders.length !== hadReminders) t.reminders = cleanedReminders;
         });
         if (this.settings.autoCleanCompletedTasks === undefined) this.settings.autoCleanCompletedTasks = false;
         if (this.settings.autoCleanInterval === undefined) this.settings.autoCleanInterval = 1;
@@ -2013,7 +2034,11 @@ export default class DidaFocusPlugin extends Plugin {
             etag: task.etag || null,
             isAllDay: task.isAllDay === true,
             kind: task.kind || "TEXT",
-            reminders: task.reminders || [],
+            reminders: filterTaskRemindersForSchedule(task.reminders || [], {
+                startDate: task.startDate || null,
+                dueDate: task.dueDate || null,
+                isAllDay: task.isAllDay === true
+            }),
             repeatFlag: task.repeatFlag || null,
             priority: task.priority ?? 0,
             sortOrder: normalizeRemoteSortOrder(task.sortOrder),
@@ -4151,6 +4176,7 @@ export default class DidaFocusPlugin extends Plugin {
             this.handleTaskLinkClick(evt);
         }, true);
         this.registerEvent(this.app.workspace.on("file-open", () => {
+            this.closeLinkedTaskDetailsPopup();
             this.setupDidaLinkHandler();
             this.seedActiveEditorLinkedTaskSnapshot();
         }));
@@ -4196,10 +4222,15 @@ export default class DidaFocusPlugin extends Plugin {
                 } catch (e) { }
                 return null;
             },
-            openLinkLabel: this.t("taskView.linkedMarkdown"),
+            openLinkLabel: Platform.isMobile
+                ? this.t("linkedTask.edit")
+                : this.t("linkedTask.shortcut", { key: Platform.isMacOS ? "Cmd" : "Ctrl" }),
             onScheduleClick: (anchor, parsed) => this.openMarkdownTaskSchedulePicker(anchor, parsed),
             onPriorityClick: (anchor, parsed) => this.openMarkdownTaskPriorityMenu(anchor, parsed),
-            onProjectClick: (anchor, parsed) => this.openMarkdownTaskProjectMenu(anchor, parsed)
+            onProjectClick: (anchor, parsed) => this.openMarkdownTaskProjectMenu(anchor, parsed),
+            onRevealSidebar: (parsed) => {
+                if (parsed?.didaId) void this.openTaskDetailsInView(parsed.didaId);
+            }
         };
     }
 
@@ -4334,6 +4365,7 @@ export default class DidaFocusPlugin extends Plugin {
             if (items.length === 0) return;
             const context = this.createMarkdownTaskDisplayContext();
             let info = typeof ctx?.getSectionInfo === "function" ? ctx.getSectionInfo(el) : null;
+            const generatedFootnoteIds = new Set<string>();
             for (const item of items) {
                 if (item.classList.contains("dida-md-task")) continue;
                 const link = item.querySelector('a[href*="obsidian://dida-task"]') as HTMLAnchorElement | null;
@@ -4350,6 +4382,11 @@ export default class DidaFocusPlugin extends Plugin {
                 const checkbox = Array.from(item.querySelectorAll('input.task-list-item-checkbox'))
                     .find((input) => input.closest("li") === item) as HTMLInputElement | undefined;
                 if (!checkbox) continue;
+                const inlineFootnoteRef = item.querySelector('sup.footnote-ref a[data-footref^="[inline"]') as HTMLAnchorElement | null;
+                if (inlineFootnoteRef) {
+                    const noteId = (inlineFootnoteRef.hash || inlineFootnoteRef.getAttribute("href") || "").replace(/^#/, "");
+                    if (noteId) generatedFootnoteIds.add(noteId);
+                }
                 const nestedLists = Array.from(item.children).filter((child) => child.matches?.("ul, ol"));
                 item.classList.add("dida-md-task");
                 if (parsed.checkbox === "x") item.classList.add("is-completed");
@@ -4366,6 +4403,14 @@ export default class DidaFocusPlugin extends Plugin {
                 renderMarkdownTaskContent(main, parsed, context);
                 item.appendChild(main);
                 for (const nested of nestedLists) item.appendChild(nested);
+            }
+            if (generatedFootnoteIds.size > 0) {
+                const root = (el.closest(".markdown-preview-view, .markdown-rendered") || el) as HTMLElement;
+                const notes = Array.from(root.querySelectorAll<HTMLElement>(".footnotes li[id]"));
+                notes.forEach((note, index) => {
+                    if (generatedFootnoteIds.has(note.id)) note.classList.add("dida-inline-footnote");
+                    else note.setAttribute("value", String(index + 1));
+                });
             }
         } catch (e) { }
     }
@@ -5277,7 +5322,11 @@ export default class DidaFocusPlugin extends Plugin {
         const anchor = target?.closest?.("a") as HTMLAnchorElement | null;
         const hrefDidaId = anchor ? parseDidaTaskHref(anchor.href || anchor.getAttribute("href") || "") : null;
         if (hrefDidaId) {
-            this.openTaskDetails(hrefDidaId, anchor?.getBoundingClientRect());
+            if (evt.ctrlKey || evt.metaKey) {
+                void this.openTaskDetailsInView(hrefDidaId);
+            } else {
+                this.openTaskDetails(hrefDidaId, anchor?.getBoundingClientRect());
+            }
             evt.preventDefault();
             evt.stopPropagation();
         } else {
@@ -5286,7 +5335,7 @@ export default class DidaFocusPlugin extends Plugin {
                 const match = (el.textContent || el.innerText || "").match(/@@([a-zA-Z0-9]+)/);
                 if (match) {
                     const didaId = match[1];
-                    this.openTaskDetails(didaId);
+                    this.openTaskDetails(didaId, target?.getBoundingClientRect?.() || null);
                     evt.preventDefault();
                     evt.stopPropagation();
                     return;
@@ -5694,32 +5743,238 @@ export default class DidaFocusPlugin extends Plugin {
         }
     }
 
-    openTaskDetails(didaId: string, anchor?: DOMRect) {
-        const task = this.settings.tasks.find(t => t.didaId === didaId)
-            || (this.settings.completedTasks || []).find(t => t.didaId === didaId);
+    private findTaskByDidaId(didaId: string): DidaTask | null {
+        if (!didaId) return null;
+        return this.settings.tasks.find(t => t?.didaId === didaId)
+            || (this.settings.completedTasks || []).find(t => t?.didaId === didaId)
+            || null;
+    }
+
+    private findActiveTaskIndex(task: DidaTask | null | undefined): number {
+        if (!task) return -1;
+        return resolveTaskIndex(
+            this.settings.tasks,
+            task,
+            typeof (task as any).originalIndex === "number" ? (task as any).originalIndex : undefined
+        );
+    }
+
+    /**
+     * Markdown 任务链接/属性图标的点击入口：这些元素的 pointerdown 不能先关浮层，
+     * 否则同一次点按的 click 会再次触发 openTaskDetails，表现为「再点一下又打开」。
+     */
+    private isMarkdownTaskLinkTrigger(target: Element): boolean {
+        if (target.closest('a[href*="obsidian://dida-task"]')) return true;
+        // 代码/实时预览里的任务链接可能是 .cm-link/.cm-url span；切换文件时由 file-open 关浮层。
+        if (target.closest(".cm-link, .cm-url, .cm-hmd-internal-link, .cm-hmd-barelink")) return true;
+        const canvasNode = target.closest(".canvas-node-content, .canvas-node");
+        if (canvasNode && /@@[a-zA-Z0-9]+/.test(canvasNode.textContent || "")) return true;
+        return false;
+    }
+
+    /** 为 Markdown 链接弹层创建临时定位锚点：不受链接/widget 重绘影响，关闭即移除。 */
+    private createLinkedTaskDetailsAnchor(rect?: DOMRect | null): HTMLElement {
+        const doc = document;
+        const win = doc.defaultView || window;
+        const vp = getVisibleViewport(doc, win);
+        const fallbackLeft = vp.left + Math.max(1, Math.round(vp.width / 2) - 1);
+        const fallbackTop = vp.top + Math.max(1, Math.round(vp.height / 2) - 1);
+        const anchorEl = doc.createElement("div");
+        anchorEl.className = "dida-task-details-anchor-proxy";
+        anchorEl.setAttribute("aria-hidden", "true");
+        const left = rect ? rect.left : fallbackLeft;
+        const top = rect ? rect.top : fallbackTop;
+        const width = rect ? Math.max(1, rect.width) : 2;
+        const height = rect ? Math.max(1, rect.height) : 2;
+        anchorEl.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;pointer-events:none;opacity:0;z-index:-1;`;
+        doc.body.appendChild(anchorEl);
+        return anchorEl;
+    }
+
+    private disposeLinkedTaskDetailsResources() {
+        if (this.linkedTaskDetailsRefreshTimer !== null && typeof window !== "undefined") {
+            window.clearTimeout(this.linkedTaskDetailsRefreshTimer);
+            this.linkedTaskDetailsRefreshTimer = null;
+        }
+        if (this.linkedTaskDetailsUnsubscribe) {
+            this.linkedTaskDetailsUnsubscribe();
+            this.linkedTaskDetailsUnsubscribe = null;
+        }
+        if (this.linkedTaskDetailsAnchor) {
+            this.linkedTaskDetailsAnchor.remove();
+            this.linkedTaskDetailsAnchor = null;
+        }
+    }
+
+    private closeLinkedTaskDetailsPopup() {
+        const popup = this.linkedTaskDetailsPopup;
+        this.linkedTaskDetailsPopup = null;
+        this.linkedTaskDetailsTask = null;
+        this.linkedTaskDetailsToggle.clearActive();
+        if (popup) popup.close();
+        else this.disposeLinkedTaskDetailsResources();
+    }
+
+    private mountLinkedTaskDetailsPanel(popup: TaskDetailsPopup, task: DidaTask) {
+        const didaId = task.didaId;
+        let panel: TaskDetailsPanel;
+        panel = new TaskDetailsPanel({
+            app: this.app,
+            plugin: this,
+            task,
+            container: popup.el,
+            onLayout: () => popup.reposition(),
+            onTitleSaved: () => {
+                const live = didaId ? this.settings.tasks.find(item => item?.didaId === didaId) : null;
+                if (live?.didaId && !this.getTaskViewSafely()) {
+                    void this.nativeTaskSyncManager.projectTask(live, true, false).catch(() => { });
+                }
+            },
+            onProjectChanged: () => this.scheduleLinkedTaskDetailsRefresh(),
+            onPriorityChange: async (target, priority) => {
+                try {
+                    await this.saveLinkedTask(target, { priority });
+                } catch (error: any) {
+                    new Notice(error?.message || this.t("notice.syncFailed"));
+                }
+            },
+            onScheduleChange: async (index, value) => {
+                const target = this.settings.tasks[index];
+                if (!target) return;
+                try {
+                    await this.saveLinkedTask(target, {}, undefined, value);
+                } catch (error: any) {
+                    new Notice(error?.message || this.t("notice.syncFailed"));
+                }
+            },
+            onRequestClose: () => this.closeLinkedTaskDetailsPopup(),
+            onShowInSidebar: didaId ? () => {
+                this.closeLinkedTaskDetailsPopup();
+                void this.openTaskDetailsInView(didaId);
+            } : undefined
+        });
+        popup.setFlushHandler(() => panel.flush());
+        popup.reposition();
+    }
+
+    private scheduleLinkedTaskDetailsRefresh() {
+        if (this.linkedTaskDetailsRefreshTimer !== null || !this.linkedTaskDetailsPopup) return;
+        if (typeof window === "undefined") {
+            this.refreshLinkedTaskDetailsPopup();
+            return;
+        }
+        this.linkedTaskDetailsRefreshTimer = window.setTimeout(() => {
+            this.linkedTaskDetailsRefreshTimer = null;
+            this.refreshLinkedTaskDetailsPopup();
+        }, 0);
+    }
+
+    private refreshLinkedTaskDetailsPopup() {
+        const popup = this.linkedTaskDetailsPopup;
+        const current = this.linkedTaskDetailsTask;
+        if (!popup || !current) return;
+        const liveIndex = this.findActiveTaskIndex(current);
+        if (liveIndex === -1) {
+            this.closeLinkedTaskDetailsPopup();
+            return;
+        }
+        const liveTask = this.settings.tasks[liveIndex];
+        if (!liveTask) {
+            this.closeLinkedTaskDetailsPopup();
+            return;
+        }
+        this.linkedTaskDetailsTask = liveTask;
+        if (popup.isEditing()) return;
+        const scrollTop = popup.el.scrollTop;
+        popup.el.empty();
+        this.mountLinkedTaskDetailsPanel(popup, liveTask);
+        popup.el.scrollTop = scrollTop;
+        popup.reposition();
+    }
+
+    private handleLinkedTaskDetailsStoreDelta(delta: TaskStoreDelta) {
+        const popup = this.linkedTaskDetailsPopup;
+        const current = this.linkedTaskDetailsTask;
+        if (!popup || !current) return;
+        const key = getDidaTaskTreeKey(current);
+        if (!key || !delta.changedKeys?.has(key)) return;
+        const liveIndex = this.findActiveTaskIndex(current);
+        if (liveIndex === -1) {
+            this.closeLinkedTaskDetailsPopup();
+            return;
+        }
+        this.linkedTaskDetailsTask = this.settings.tasks[liveIndex] || current;
+        this.scheduleLinkedTaskDetailsRefresh();
+    }
+
+    openTaskDetails(didaId: string, anchor?: DOMRect | HTMLElement | null) {
+        const task = this.findTaskByDidaId(didaId);
         if (!task) {
             new Notice(this.t("error.taskNotFound"));
             return;
         }
-        new LinkedTaskModal(this, task, anchor).open();
-    }
-
-    openTaskDetailsInView(didaId: string) {
-        const task = this.settings.tasks.find(t => t.didaId === didaId);
-        if (task) {
-            // 链接定位只依赖本地缓存，恢复同步放后台跑，别让网络请求阻塞跳转。
-            this.openTaskViewWithCache({ waitForRecoverySync: false }).then(() => {
-                this.showTaskDetailsInView(task);
-            }).catch(() => {
-                this.showTaskDetailsInView(task);
-            });
-        } else {
+        const activeIndex = this.findActiveTaskIndex(task);
+        if (activeIndex === -1 || task.status === 2) {
+            // 已完成任务沿用侧边栏的完成快照浮层；详情面板只编辑活动任务。
+            void this.openTaskDetailsInView(didaId);
+            return;
+        }
+        const liveTask = this.settings.tasks[activeIndex];
+        if (!liveTask) {
             new Notice(this.t("error.taskNotFound"));
+            return;
+        }
+        const toggleKey = `linked-task:${liveTask.didaId || liveTask.id}`;
+        if (!this.linkedTaskDetailsToggle.shouldOpen(toggleKey)) return;
+        const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor || null;
+        const anchorEl = this.createLinkedTaskDetailsAnchor(rect);
+        this.linkedTaskDetailsAnchor = anchorEl;
+        let popup: TaskDetailsPopup | null = null;
+        let dismissed = false;
+        popup = new TaskDetailsPopup(anchorEl, {
+            minWidth: 368,
+            ignoreOutsidePointer: (target) => this.isMarkdownTaskLinkTrigger(target),
+            onDismiss: (reason) => {
+                dismissed = true;
+                if (reason === "outside") this.linkedTaskDetailsToggle.markDismissed(toggleKey);
+                if (this.linkedTaskDetailsPopup === popup) {
+                    this.linkedTaskDetailsPopup = null;
+                    this.linkedTaskDetailsTask = null;
+                }
+                if (this.linkedTaskDetailsAnchor === anchorEl) {
+                    this.disposeLinkedTaskDetailsResources();
+                }
+            }
+        });
+        if (dismissed) {
+            if (this.linkedTaskDetailsAnchor === anchorEl) this.disposeLinkedTaskDetailsResources();
+            return;
+        }
+        this.linkedTaskDetailsPopup = popup;
+        this.linkedTaskDetailsTask = liveTask;
+        this.mountLinkedTaskDetailsPanel(popup, liveTask);
+        this.linkedTaskDetailsToggle.setActive(toggleKey, () => this.closeLinkedTaskDetailsPopup());
+        const store = this.taskStore;
+        if (store && typeof store.subscribe === "function") {
+            this.linkedTaskDetailsUnsubscribe = store.subscribe((delta) => this.handleLinkedTaskDetailsStoreDelta(delta));
         }
     }
 
+    async openTaskDetailsInView(didaId: string) {
+        const task = this.findTaskByDidaId(didaId);
+        if (!task) {
+            new Notice(this.t("error.taskNotFound"));
+            return;
+        }
+        try {
+            // 链接定位只依赖本地缓存，恢复同步放后台跑，别让网络请求阻塞跳转。
+            await this.openTaskViewWithCache({ waitForRecoverySync: false });
+        } catch (e) { }
+        await this.showTaskDetailsInView(task);
+    }
+
     /**
-     * 关联任务紧凑编辑窗的落库入口：复用宿主排期/提醒、原生行回写与远端同步逻辑。
+     * 关联任务详情浮层/字段同步的落库入口：复用宿主排期/提醒、原生行回写与远端同步逻辑。
      */
     async saveLinkedTask(
         task: DidaTask,
@@ -5750,7 +6005,7 @@ export default class DidaFocusPlugin extends Plugin {
                 changed = true;
             }
         }
-        if (scheduleValue) {
+        if (scheduleValue !== undefined) {
             applyTaskScheduleValueToTask(this, live, scheduleValue);
             changed = true;
         }
@@ -5777,10 +6032,10 @@ export default class DidaFocusPlugin extends Plugin {
         }
     }
 
-    showTaskDetailsInView(task: DidaTask, retried = false) {
+    async showTaskDetailsInView(task: DidaTask, retried = false) {
         const taskView = this.getTaskViewSafely();
         if (taskView && typeof (taskView as any).revealTask === "function") {
-            (taskView as any).revealTask(task);
+            await (taskView as any).revealTask(task);
         }
         const findTaskElement = () => document.querySelector(`[data-task-id="${task.id}"]`) as HTMLElement | null;
         let el = findTaskElement();
@@ -5789,9 +6044,12 @@ export default class DidaFocusPlugin extends Plugin {
             el = findTaskElement();
         }
         if (!el) {
-            if (retried) return;
+            if (retried) {
+                new Notice(this.t("linkedTask.hidden"));
+                return;
+            }
             this.refreshTaskView();
-            requestAnimationFrame(() => this.showTaskDetailsInView(task, true));
+            requestAnimationFrame(() => { void this.showTaskDetailsInView(task, true); });
             return;
         }
         if (el.classList.contains("dida-timeline-task-item")) {
@@ -5806,7 +6064,14 @@ export default class DidaFocusPlugin extends Plugin {
             return;
         }
         const view = this.getTaskViewSafely();
-        if (view && view.toggleTaskDetails) {
+        if (view && (task.status === 2 || el.classList.contains("dida-completed-task-item"))) {
+            this.scrollTaskElementIntoView(el);
+            if (typeof (view as any).toggleCompletedTaskDetails === "function") {
+                (view as any).toggleCompletedTaskDetails(el, task);
+            } else {
+                (el.querySelector(".dida-task-title-clickable, .dida-task-title") as HTMLElement | null)?.click();
+            }
+        } else if (view && view.toggleTaskDetails) {
             // 详情浮层在锚点位于视口外时会立即自关（月视图/长列表），必须先同步滚到可见区域再打开；
             // 不能用默认行为，容器有 scroll-behavior: smooth 时这里还是旧位置，浮层会当场自关。
             this.scrollTaskElementIntoView(el);
@@ -5881,8 +6146,12 @@ export default class DidaFocusPlugin extends Plugin {
                         (node as HTMLElement).querySelectorAll('a[href*="obsidian://dida-task"]').forEach(link => {
                             const didaId = parseDidaTaskHref((link as HTMLAnchorElement).href || link.getAttribute("href") || "");
                             if (!didaId) return;
-                            link.addEventListener("click", evt => {
-                                this.openTaskDetails(didaId, (link as HTMLElement).getBoundingClientRect());
+                            link.addEventListener("click", (evt: MouseEvent) => {
+                                if (evt.ctrlKey || evt.metaKey) {
+                                    void this.openTaskDetailsInView(didaId);
+                                } else {
+                                    this.openTaskDetails(didaId, (link as HTMLElement).getBoundingClientRect());
+                                }
                                 evt.preventDefault();
                                 evt.stopPropagation();
                             });

@@ -9,11 +9,6 @@
     flex: 1;
 }
 
-.dida-completed-task-details {
-    margin-top: 4px;
-    padding: var(--dida-space-10) var(--dida-space-12);
-}
-
 /* 任务详情下拉区域样式（对齐滴答清单的详情面板） */
 .dida-task-details {
     margin: 4px 0 8px;
@@ -111,6 +106,38 @@
 
 .dida-task-details .dida-task-detail-header {
     margin-top: var(--dida-space-6);
+}
+
+/* 标题栏「在侧边栏定位」按钮（Markdown 关联任务详情浮层；压过 Obsidian 全局 button 样式） */
+.dida-task-details .dida-task-detail-header .dida-task-detail-sidebar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: var(--dida-radius-md);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.dida-task-details .dida-task-detail-header .dida-task-detail-sidebar-btn svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.dida-task-details .dida-task-detail-header .dida-task-detail-sidebar-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
 }
 
 .dida-task-details .dida-task-detail-title-input {
@@ -524,6 +551,45 @@
     margin: 2px 0 4px;
 }
 
+.dida-task-detail-content-editor {
+    min-height: 56px;
+    padding: var(--dida-space-2) 0;
+    color: var(--text-normal);
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    outline: none;
+    cursor: text;
+}
+
+.dida-task-detail-content-editor.is-empty::before {
+    content: attr(data-placeholder);
+    color: var(--text-faint);
+    pointer-events: none;
+}
+
+.dida-task-details .dida-task-detail-attachment-inline {
+    display: inline-block;
+    max-width: calc(100% - 2px);
+    vertical-align: top;
+}
+
+.dida-task-details .dida-task-detail-attachment-inline.is-selected {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 2px;
+    border-radius: var(--dida-radius-sm);
+}
+
+.dida-task-details .dida-task-detail-attachment-inline .dida-task-detail-attachment-message {
+    display: inline-block;
+}
+
+.dida-task-details .dida-task-detail-attachment-inline .dida-task-detail-attachment-retry {
+    width: auto;
+    max-width: 100%;
+}
+
 /* 检查项和子任务列表样式 */
 .dida-check-items-list {
     display: flex;
@@ -639,10 +705,6 @@
     border-radius: 0 !important;
     -webkit-appearance: none;
     appearance: none;
-}
-
-.dida-task-details.dida-task-details-popup.dida-completed-task-details {
-    padding: 10px 12px;
 }
 
 /* 任务详情右下角「⋯」：桌面与手机都显示，打开原右键菜单（复合选择器压过 Obsidian 全局 button 样式，AGENTS §4 第 12 条） */
@@ -998,4 +1060,145 @@ Obsidian 全局 input[type="text"] / input[type="checkbox"] / button:not(.clicka
 
 .dida-task-detail-add-check.dida-task-detail-add-subtask {
     color: var(--text-accent);
+}
+
+.dida-task-detail-attachments {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dida-space-6);
+    margin: 2px 0 6px;
+}
+
+.dida-task-detail-attachments.is-empty {
+    display: none;
+}
+
+.dida-task-details .dida-task-detail-attachment {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.dida-task-details .dida-task-detail-attachment-image {
+    display: block;
+    max-width: 100%;
+    max-height: 320px;
+    border-radius: var(--dida-radius-sm);
+    object-fit: contain;
+    background: var(--background-secondary);
+}
+
+.dida-task-details .dida-task-detail-attachment-message {
+    display: block;
+    padding: var(--dida-space-4) var(--dida-space-8);
+    border-radius: var(--dida-radius-sm);
+    background: var(--background-secondary);
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.dida-task-details .dida-task-detail-attachment-name {
+    color: var(--text-normal);
+    font-size: 12px;
+    line-height: 1.4;
+    word-break: break-all;
+}
+
+.dida-task-details .dida-task-detail-attachment-file {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 160px;
+    max-width: 100%;
+    padding: 8px 12px 8px 10px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    background: var(--background-secondary);
+    box-sizing: border-box;
+}
+
+.dida-task-details .dida-task-detail-attachment-file-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.dida-task-details .dida-task-detail-attachment-file-icon svg {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+}
+
+.dida-task-details .dida-task-detail-attachment-file-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.dida-task-details .dida-task-detail-attachment-file-name {
+    overflow: hidden;
+    color: var(--text-normal);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-task-details .dida-task-detail-attachment-file-size {
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.dida-task-details .dida-task-detail-attachment-message.dida-task-detail-attachment-retry {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: var(--dida-space-4) var(--dida-space-8);
+    border: 1px dashed var(--background-modifier-border);
+    border-radius: var(--dida-radius-sm);
+    background: var(--background-secondary);
+    box-shadow: none;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.45;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dida-task-details .dida-task-detail-attachment-message.dida-task-detail-attachment-retry:hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
+}
+
+.dida-task-details .dida-task-detail-completed-time {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    margin: 0 0 var(--dida-space-4);
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-muted);
+}
+
+.dida-task-details .dida-task-detail-completed-label {
+    color: var(--text-muted);
+}
+
+.dida-task-details .dida-task-detail-completed-value {
+    color: var(--text-normal);
 }

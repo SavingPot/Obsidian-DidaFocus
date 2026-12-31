@@ -1,9 +1,10 @@
-import { App, Platform, Setting } from "obsidian";
+import { App, Platform, Setting, setIcon } from "obsidian";
 import DidaFocusPlugin from "../../main";
 import { AbstractSettingsView } from "./abstract-settings-view";
 
-const USER_GUIDE_URL_ZH = "https://github.com/SavingPot/Obsidian-DidaFocus/blob/main/docs/USER_GUIDE_ZH.md";
-const USER_GUIDE_URL_EN = "https://github.com/SavingPot/Obsidian-DidaFocus/blob/main/docs/USER_GUIDE_EN.md";
+const REPO_URL = "https://github.com/SavingPot/Obsidian-DidaFocus";
+const USER_GUIDE_URL_ZH = `${REPO_URL}/blob/main/docs/USER_GUIDE_ZH.md`;
+const USER_GUIDE_URL_EN = `${REPO_URL}/blob/main/docs/USER_GUIDE_EN.md`;
 
 export class GuideSettingsView extends AbstractSettingsView {
     constructor(app: App, plugin: DidaFocusPlugin) {
@@ -23,6 +24,25 @@ export class GuideSettingsView extends AbstractSettingsView {
             cls: "dida-settings-info dida-settings-info--primary",
             text: this.t("settings.guide.intro")
         });
+        const support = guideBody.createDiv({ cls: "dida-guide-support" });
+        const copy = support.createDiv();
+        copy.createEl("strong", { text: this.t("settings.guide.support") });
+        copy.createDiv({ text: this.t("settings.guide.supportDesc") });
+        const feedback = copy.createDiv({ cls: "dida-guide-feedback" });
+        const linkAttr = { target: "_blank", rel: "noopener noreferrer" };
+        feedback.createEl("a", {
+            text: this.t("settings.guide.bug"),
+            href: `${REPO_URL}/issues/new?title=%5BBug%5D%20`,
+            attr: linkAttr
+        });
+        feedback.createEl("a", {
+            text: this.t("settings.guide.request"),
+            href: `${REPO_URL}/issues/new?title=%5BFeature%5D%20`,
+            attr: linkAttr
+        });
+        const star = support.createEl("a", { cls: "dida-guide-star", href: REPO_URL, attr: linkAttr });
+        setIcon(star.createSpan(), "star");
+        star.createSpan({ text: this.t("settings.guide.star") });
 
         // 「开始同步任务」的下一步就是本页下方的 OAuth 配置，不再单独放跳转按钮。
         this.addGuideItem(guideBody, this.t("settings.guide.start.name"), this.t("settings.guide.start.desc"));

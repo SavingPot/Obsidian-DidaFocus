@@ -148,6 +148,75 @@ export interface LayerEnv {
     window: Window | null;
 }
 
+export type TogglePopupKey = string | object;
+
+/**
+ * 可开关浮层的统一状态机（所有点击开关弹层共用）。
+ *
+ * 解决「pointerdown 先关闭浮层，同一次点击的 click 又打开」这个反复出现的问题：
+ * - 开启前调用 `shouldOpen(key)`：同 key 已打开则关闭并返回 false；不同 key 会先关闭旧层再返回 true。
+ * - 浮层创建成功后 `setActive(key, close)` 登记当前实例；由控制器负责关闭时不会触发重开抑制。
+ * - 触发元素无法挂为 layer 锚点（原生 Menu / DOM 重绘）时，外部点按关闭走 `markDismissed(key)`，
+ *   下一次同 key click 在窗口内被 `shouldOpen` 吞掉，避免关掉又重开。
+ * - 正常点击开关、选择提交后主动关闭只调用 `clearActive`，不抑制下一次正常打开。
+ */
+export class TogglePopupController {
+    private active: { key: TogglePopupKey; close: () => void } | null = null;
+    private dismissed: { key: TogglePopupKey; at: number } | null = null;
+    private closingActive = false;
+
+    constructor(private readonly reopenWindowMs: number = 400) {}
+
+    isOpen(key: TogglePopupKey): boolean {
+        return !!this.active && this.active.key === key;
+    }
+
+    /** 返回 true 表示调用方应继续创建并打开新浮层；false 表示本次点击已用于关闭或抑制重开。 */
+    shouldOpen(key: TogglePopupKey): boolean {
+        if (this.active && this.active.key === key) {
+            this.closeActive();
+            return false;
+        }
+        if (this.consumeDismissed(key)) return false;
+        if (this.active) this.closeActive();
+        return true;
+    }
+
+    setActive(key: TogglePopupKey, close: () => void): void {
+        this.active = { key, close };
+    }
+
+    clearActive(key?: TogglePopupKey): void {
+        if (key === undefined || (this.active && this.active.key === key)) this.active = null;
+    }
+
+    /** 浮层因外部点按等被动关闭时记录抑制，避免同一次点按的 click 再重开。 */
+    markDismissed(key: TogglePopupKey, at: number = Date.now()): void {
+        if (this.active && this.active.key === key) this.active = null;
+        if (this.closingActive) return;
+        this.dismissed = { key, at };
+    }
+
+    consumeDismissed(key: TogglePopupKey, now: number = Date.now()): boolean {
+        const record = this.dismissed;
+        if (!record) return false;
+        this.dismissed = null;
+        return record.key === key && now - record.at >= 0 && now - record.at < this.reopenWindowMs;
+    }
+
+    closeActive(): void {
+        const active = this.active;
+        if (!active) return;
+        this.active = null;
+        this.closingActive = true;
+        try {
+            active.close();
+        } finally {
+            this.closingActive = false;
+        }
+    }
+}
+
 type LayerEnvGetter = () => LayerEnv;
 
 interface LayerRecord {

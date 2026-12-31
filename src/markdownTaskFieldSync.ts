@@ -1,5 +1,6 @@
 import { DidaTask } from "./types";
 import { areTaskTagsEqual, normalizeTaskTags, ParsedTaskLine, rruleToTasksRepeat, tasksRepeatToRRule } from "./taskLineFormat";
+import { filterTaskRemindersForSchedule } from "./taskReminders";
 
 export interface MarkdownTaskFieldChanges {
     title: boolean;
@@ -65,6 +66,7 @@ export function applyParsedLineFieldChanges(task: DidaTask, parsed: ParsedTaskLi
             task.startDate = parsed.startDate as any;
             task.dueDate = parsed.dueDate as any;
             task.isAllDay = parsed.isAllDay;
+            task.reminders = filterTaskRemindersForSchedule(task.reminders, parsed);
         }
     }
     if (priority) task.priority = parsed.priority;

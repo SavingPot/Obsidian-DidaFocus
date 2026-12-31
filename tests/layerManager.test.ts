@@ -6,6 +6,7 @@ import {
     LAYER_TOP_Z_CSS_VAR,
     LAYER_Z,
     LayerManager,
+    TogglePopupController,
     isHostOverlayTarget
 } from "../src/layerManager";
 
@@ -898,5 +899,48 @@ function testObsidianKeyboardHeightChanges() {
 }
 
 testObsidianKeyboardHeightChanges();
+
+function testTogglePopupController() {
+    const controller = new TogglePopupController(400);
+    let closes = 0;
+    assert.equal(controller.shouldOpen("a"), true);
+    controller.setActive("a", () => { closes++; });
+    assert.equal(controller.isOpen("a"), true);
+
+    // 同 key 再点一次：关闭，不再开新层
+    assert.equal(controller.shouldOpen("a"), false);
+    assert.equal(closes, 1);
+    assert.equal(controller.isOpen("a"), false);
+
+    // 切换到不同 key：先关闭旧层，再允许打开新层
+    controller.setActive("a", () => { closes++; });
+    assert.equal(controller.shouldOpen("b"), true);
+    assert.equal(closes, 2);
+    controller.setActive("b", () => { closes++; });
+    assert.equal(controller.isOpen("b"), true);
+
+    // 外部 pointerdown 被动关闭后，同一次点按的 click 不应重新打开
+    const baseTime = Date.now();
+    controller.markDismissed("b", baseTime);
+    assert.equal(controller.isOpen("b"), false);
+    assert.equal(controller.shouldOpen("b"), false);
+
+    // 超过重开抑制窗口后可以正常打开
+    controller.markDismissed("b", baseTime - 400);
+    assert.equal(controller.consumeDismissed("b", baseTime), false);
+    controller.markDismissed("b", baseTime - 100);
+    assert.equal(controller.consumeDismissed("b", baseTime), true);
+    assert.equal(controller.shouldOpen("b"), true);
+
+    // 控制器主动关闭（toggle/切换）不应被误记为外部关闭
+    controller.setActive("c", () => {
+        closes++;
+        controller.markDismissed("c");
+    });
+    assert.equal(controller.shouldOpen("c"), false);
+    assert.equal(controller.shouldOpen("c"), true);
+}
+
+testTogglePopupController();
 
 console.log("layerManager tests passed");

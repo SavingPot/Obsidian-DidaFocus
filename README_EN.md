@@ -136,7 +136,7 @@ You can drag tasks from the sidebar task list directly into any Obsidian editor:
 - [ ] Digital logic notes [🔗Dida](obsidian://dida-task?didaId=xxxx) 📅 2026-05-25
 ```
 
-This lets you check the task inside the note and jump back to the linked Dida task.
+This lets you check the task inside the note and jump back to the linked Dida task. In Live Preview or Reading view, click the link icon to open the task details popup and edit the title, description, check items, subtasks, schedule, priority, or list; changes save automatically. Ctrl-click (Cmd-click on macOS) the link or a chip, or use the sidebar button at the right of the details title row, to show the task in the sidebar.
 
 ### 4. View Completed Tasks
 
@@ -222,7 +222,7 @@ Nothing is lost by excluding it: each device rebuilds the task cache from the se
 
 ## Support
 
-If DidaFocus is helpful, consider starring the repository or opening an issue to help improve it.
+If DidaFocus is helpful, consider [starring the repository](https://github.com/SavingPot/Obsidian-DidaFocus). Use GitHub Issues to report a bug or suggest a feature.
 
 <p align="center">
 

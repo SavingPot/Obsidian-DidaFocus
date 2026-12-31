@@ -1,6 +1,6 @@
 import type DidaFocusPlugin from "../main";
 import type { DidaTask } from "../types";
-import { describeReminder, getTaskReminderFireTime, normalizeTaskReminders } from "../taskReminders";
+import { describeReminder, filterTaskRemindersForSchedule, getTaskReminderFireTime } from "../taskReminders";
 import type { TaskReminder } from "../taskReminders";
 import { showReminderPopup } from "../reminderPopup";
 import { playReminderSound } from "../reminderSound";
@@ -112,7 +112,7 @@ export class ReminderNotifier {
             if (!baseValue) continue;
             const baseMs = new Date(baseValue).getTime();
             if (!Number.isFinite(baseMs)) continue;
-            for (const reminder of normalizeTaskReminders(task.reminders)) {
+            for (const reminder of filterTaskRemindersForSchedule(task.reminders, task)) {
                 const fireAt = getTaskReminderFireTime(task, reminder);
                 if (fireAt === null || fireAt <= nowMs) continue;
                 const key = `${task.id}:${baseMs}:${reminder.trigger}`;
@@ -163,7 +163,7 @@ export class ReminderNotifier {
                 if (!baseValue) continue;
                 const baseMs = new Date(baseValue).getTime();
                 if (!Number.isFinite(baseMs)) continue;
-                for (const reminder of normalizeTaskReminders(task.reminders)) {
+                for (const reminder of filterTaskRemindersForSchedule(task.reminders, task)) {
                     const fireAt = getTaskReminderFireTime(task, reminder);
                     if (fireAt === null || fireAt > nowMs) continue;
                     if (nowMs - fireAt > REMINDER_CATCH_UP_MS) continue;

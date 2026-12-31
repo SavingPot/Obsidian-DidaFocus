@@ -16,6 +16,10 @@ The sidebar lets you create, edit, complete, reorder, and move tasks between pro
 
 Enable **Native task sync** under Sync settings. Use a normal `- [ ]` task in Markdown, then run **Insert/create Dida task** to create or link it. Checking the task later updates the remote task.
 
+In Live Preview or Reading view, click the link icon to open the task details popup. Edit the title, description, check items, or subtasks, or click the date, priority, or list to change them; changes save automatically. Ctrl-click (Cmd-click on macOS) the link or a chip, or use the sidebar button at the right of the details title row, to show the task in the sidebar.
+
+The icons only change how the task looks. Move the cursor into the fields in Live Preview or switch to Source mode to edit the original Markdown.
+
 When **Create subtasks from indentation** is enabled, indented checkboxes become subtasks of the nearest preceding checkbox with less indentation and inherit the parent's project. Sync or link each parent before creating its children; if the parent has no Dida link yet, or the child explicitly names a different project, DidaFocus stops instead of creating an inconsistent task.
 
 ## Write tasks to notes

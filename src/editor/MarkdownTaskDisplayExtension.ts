@@ -1,3 +1,4 @@
+import { syntaxTree } from "@codemirror/language";
 import { Extension, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { ParsedTaskLine, parseTaskLine } from "../taskLineFormat";
@@ -53,7 +54,10 @@ function buildDecorations(
             if (!seen.has(line.number)) {
                 seen.add(line.number);
                 const parsed = parseTaskLine(line.text);
-                if (parsed?.didaId) {
+                const inCode = parsed?.didaId
+                    ? /code|frontmatter/i.test(syntaxTree(view.state).resolveInner(line.from, 1).name)
+                    : false;
+                if (parsed?.didaId && !inCode) {
                     const priorityClass = getTaskPriorityClassName(parsed.priority);
                     const lineClass = [
                         "dida-md-cm-task",

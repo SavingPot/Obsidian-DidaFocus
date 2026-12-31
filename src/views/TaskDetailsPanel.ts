@@ -1,4 +1,4 @@
-import { App, Notice, Platform } from "obsidian";
+import { App, Menu, Notice, Platform, setTooltip } from "obsidian";
 import DidaFocusPlugin from "../main";
 import { DatePickerModal } from "../modals/DatePickerModal";
 import { TaskScheduleValue } from "../taskSchedule";
@@ -7,7 +7,7 @@ import { formatRelativeDayLabel } from "../relativeDate";
 import { DidaTask, INBOX_PROJECT_NAME } from "../types";
 import { setIconElement, setTextWithIcon, showToggleMenu } from "../utils";
 import { applyDetailPriorityButtonState, createDetailField, renderTaskDetailDateChip } from "./taskDetailFields";
-import { LAYER_Z, LayerHandle, layerManagerFor } from "../layerManager";
+import { LAYER_Z, LayerDismissReason, LayerHandle, layerManagerFor } from "../layerManager";
 import { TaskMenuBase } from "./TaskMenuBase";
 import { ProjectPickerMenu } from "./ProjectPickerMenu";
 import { buildPriorityMenuTitle, getTaskPriorityKind, TASK_PRIORITY_MENU_OPTIONS } from "./priorityMenu";
@@ -15,6 +15,13 @@ import { ensureFocusedElementVisible, getVisibleViewport } from "../viewport";
 import { createTaskCheckbox, renderTaskTitleElement } from "../taskPresenter";
 import { getTaskChildTasks, getTaskRowDateState } from "../taskViewModel";
 import { openAddTaskModal } from "../modals/addTaskModalHost";
+import {
+    formatAttachmentFileSize,
+    getAttachmentFileIconName,
+    normalizeAttachmentLayout,
+    parseTaskAttachmentSegments
+} from "../taskAttachments";
+import type { MessageKey } from "../i18n";
 
 /**
  * 任务详情浮层（外壳）。
@@ -26,14 +33,23 @@ import { openAddTaskModal } from "../modals/addTaskModalHost";
 export class TaskDetailsPopup {
     readonly el: HTMLElement;
     private anchor: HTMLElement;
-    private readonly onDismiss: (() => void) | null;
+    private readonly onDismiss: ((reason?: LayerDismissReason) => void) | null;
+    private readonly minWidth: number;
     private layer: LayerHandle | null = null;
     private flush: (() => void) | null = null;
     private closed = false;
+    private dismissReason: LayerDismissReason | null = null;
 
-    constructor(anchor: HTMLElement, options: { extraClass?: string; onDismiss?: () => void } = {}) {
+    constructor(anchor: HTMLElement, options: {
+        extraClass?: string;
+        onDismiss?: (reason?: LayerDismissReason) => void;
+        minWidth?: number;
+        /** 触发器的自定义外部点按判定：命中的点按先不关闭浮层，交给触发器自己的 click 做开关（避免 pointerdown 关闭后 click 又重开）。 */
+        ignoreOutsidePointer?: (target: Element) => boolean;
+    } = {}) {
         this.anchor = anchor;
         this.onDismiss = options.onDismiss || null;
+        this.minWidth = options.minWidth ?? 280;
 
         const doc = anchor.ownerDocument || document;
         const win = doc.defaultView || window;
@@ -45,7 +61,7 @@ export class TaskDetailsPopup {
         const anchorRect = anchor.getBoundingClientRect();
         const vp = getVisibleViewport(doc, win);
         const viewportWidth = Math.max(200, vp.width - 16);
-        const width = Math.min(Math.max(anchorRect.width, 280), 460, viewportWidth);
+        const width = Math.min(Math.max(anchorRect.width, this.minWidth), 460, viewportWidth);
         popup.style.width = `${Math.round(width)}px`;
         // 长检查项 / 长介绍不把浮层撑到近满屏：最多约可见区域 2/3 高，超出在浮层内滚动。
         // 键盘弹出后 vp.height 缩小，reposition() 会继续收紧 maxHeight。
@@ -66,10 +82,14 @@ export class TaskDetailsPopup {
             elements: () => [this.el],
             anchors: () => [this.anchor],
             ignoreHostOverlayTargets: true,
-            ignoreOutsideTarget: (target) => !!target.closest(".dida-timeline-custom-window, .dida-task-header"),
+            ignoreOutsideTarget: (target) => !!target.closest(".dida-timeline-custom-window, .dida-task-header")
+                || !!options.ignoreOutsidePointer?.(target),
             scroll: () => this.reposition(),
             resize: () => this.reposition(),
-            onDismiss: () => this.close()
+            onDismiss: (reason) => {
+                this.dismissReason = reason;
+                this.close();
+            }
         });
 
         this.reposition();
@@ -127,7 +147,7 @@ export class TaskDetailsPopup {
             return;
         }
 
-        const width = Math.min(Math.max(anchorRect.width, 280), 460, Math.max(200, vp.width - margin * 2));
+        const width = Math.min(Math.max(anchorRect.width, this.minWidth), 460, Math.max(200, vp.width - margin * 2));
         popup.style.width = `${Math.round(width)}px`;
         const maxHeight = Math.max(160, Math.floor(vp.height - margin * 2));
         const preferredHeight = Math.min(maxHeight, Math.max(220, Math.round(vp.height * 2 / 3)));
@@ -155,6 +175,8 @@ export class TaskDetailsPopup {
     close() {
         if (this.closed) return;
         this.closed = true;
+        const reason = this.dismissReason || undefined;
+        this.dismissReason = null;
         const flush = this.flush;
         this.flush = null;
         if (flush) {
@@ -165,7 +187,7 @@ export class TaskDetailsPopup {
             this.layer = null;
         }
         this.el.remove();
-        this.onDismiss?.();
+        this.onDismiss?.(reason);
     }
 }
 
@@ -193,8 +215,14 @@ export type TaskDetailsPanelOptions = {
     ) => void | Promise<void>;
     /** 请求关闭浮层（如解绑 markdown 链接后）。 */
     onRequestClose?: () => void;
+    /** 标题栏显示「在侧边栏定位」按钮：由 Markdown 关联任务浮层传入。 */
+    onShowInSidebar?: () => void;
     /** 手机端右下角「⋯」入口：打开任务右键菜单（宿主负责）。 */
     onMoreActions?: (event: MouseEvent) => void;
+    /** 已完成任务详情：在顶部额外显示「完成时间」。 */
+    showCompletedTime?: boolean;
+    /** 覆盖完成勾选框行为（已完成缓存任务用于恢复任务）。 */
+    onToggleComplete?: (checked: boolean, checkbox: HTMLInputElement) => void | Promise<void>;
 };
 
 type DetailPanelMenuItem = {
@@ -290,6 +318,16 @@ export class TaskDetailsPanel {
         this.options.onLayout?.();
     }
 
+    private formatDateValue(value?: string | null): string {
+        if (!value) return "";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return "";
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, "0");
+        const d = String(date.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+    }
+
     private render() {
         const { container, plugin } = this.options;
         const currentTask = this.task;
@@ -315,6 +353,17 @@ export class TaskDetailsPanel {
             cls: "dida-task-detail-complete-checkbox",
             ariaLabel: plugin.t(currentTask.status === 2 ? "taskView.restoreIncomplete" : "taskView.completeTask"),
             onChange: async (_checked, cb) => {
+                if (this.options.onToggleComplete) {
+                    cb.disabled = true;
+                    try {
+                        await this.options.onToggleComplete(cb.checked, cb);
+                    } catch (e) {
+                        cb.checked = !cb.checked;
+                    } finally {
+                        cb.disabled = false;
+                    }
+                    return;
+                }
                 const index = this.resolveLiveIndex();
                 if (index === -1) {
                     cb.checked = !cb.checked;
@@ -349,22 +398,637 @@ export class TaskDetailsPanel {
             this.openPriorityMenu(priorityBtn);
         };
 
+        if (this.options.showCompletedTime) {
+            const completedRow = container.createDiv("dida-task-detail-completed-time");
+            completedRow.createSpan({
+                cls: "dida-task-detail-completed-label",
+                text: plugin.t("taskView.details.completedAt")
+            });
+            completedRow.createSpan({
+                cls: "dida-task-detail-completed-value",
+                text: this.formatDateValue(currentTask.completedTime) || plugin.t("taskView.notRecorded")
+            });
+        }
+
         // ---- 标题 ----
         const titleRow = container.createDiv("dida-task-detail-header");
         const titleInput = createDetailField(titleRow, currentTask.title || "", plugin.t("taskView.detailTitlePlaceholder"), true);
         this.titleInput = titleInput;
         titleInput.addEventListener("input", () => this.relayout());
+        if (this.options.onShowInSidebar) {
+            const sidebarBtn = titleRow.createEl("button", {
+                cls: "dida-task-detail-sidebar-btn",
+                attr: {
+                    type: "button",
+                    "aria-label": plugin.t("linkedTask.sidebar")
+                }
+            });
+            setIconElement(sidebarBtn, "panel-right-open");
+            setTooltip(sidebarBtn, plugin.t("linkedTask.sidebar"));
+            sidebarBtn.onclick = (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                this.flush();
+                this.options.onShowInSidebar?.();
+            };
+        }
 
-        // ---- 描述（对齐滴答详情：紧跟在标题后） ----
+        // ---- 描述（内联附件编辑器：图片显示为内联节点，原始 Markdown 不展开成文本） ----
         const contentRow = container.createDiv("dida-task-detail-content");
         let contentValue = currentTask.content || "";
         if (currentTask.kind === "CHECKLIST") {
             this.contentField = "desc";
             contentValue = currentTask.desc || "";
         }
-        const contentTextarea = createDetailField(contentRow, contentValue, plugin.t("timeline.contentPlaceholder"), false, { minHeight: 56 });
-        this.contentTextarea = contentTextarea;
-        contentTextarea.addEventListener("input", () => this.relayout());
+        const contentEditor = contentRow.createDiv("dida-task-detail-content-editor");
+        contentEditor.setAttribute("contenteditable", "true");
+        contentEditor.setAttribute("role", "textbox");
+        contentEditor.setAttribute("aria-multiline", "true");
+        contentEditor.setAttribute("aria-label", plugin.t("timeline.contentPlaceholder"));
+        let editorValue = contentValue;
+        let flushContentNow: () => void = () => { };
+
+        const showAttachmentMessage = (
+            row: HTMLElement,
+            messageKey: MessageKey,
+            retry?: () => void
+        ) => {
+            row.empty();
+            if (retry) {
+                const retryBtn = row.createEl("button", {
+                    cls: "dida-task-detail-attachment-message dida-task-detail-attachment-retry",
+                    attr: { type: "button" },
+                    text: plugin.t(messageKey)
+                });
+                retryBtn.onclick = (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    retry();
+                };
+                return;
+            }
+            row.createSpan({
+                cls: "dida-task-detail-attachment-message",
+                text: plugin.t(messageKey)
+            });
+        };
+        const loadAttachmentIntoRow = (row: HTMLElement, ref: { sid: string; fileName: string; isImage: boolean; alt?: string; raw?: string }) => {
+            const previousVersion = Number((row as any).__attachmentRequest || 0);
+            const requestVersion = previousVersion + 1;
+            (row as any).__attachmentRequest = requestVersion;
+            (row as any).__attachmentDataUrl = "";
+            row.empty();
+            if (Platform.isMobile) {
+                showAttachmentMessage(row, "attachment.mobileUnsupported");
+                return;
+            }
+            row.createSpan({
+                cls: "dida-task-detail-attachment-message is-loading",
+                text: plugin.t("attachment.loading")
+            });
+            const reader = plugin.attachmentReader;
+            if (!reader) {
+                showAttachmentMessage(row, "attachment.loadFailed", () => loadAttachmentIntoRow(row, ref));
+                return;
+            }
+            const retry = () => loadAttachmentIntoRow(row, ref);
+            void reader.loadAttachment(currentTask, ref as any).then((result) => {
+                if ((row as any).__attachmentRequest !== requestVersion || !row.isConnected) return;
+                if (result.status === "ok") {
+                    (row as any).__attachmentDataUrl = result.dataUrl;
+                    (row as any).__attachmentMime = result.mime;
+                    row.empty();
+                    if (ref.isImage) {
+                        const img = row.createEl("img", {
+                            cls: "dida-task-detail-attachment-image",
+                            attr: {
+                                alt: ref.fileName || plugin.t("attachment.imageAlt"),
+                                loading: "lazy"
+                            }
+                        });
+                        img.src = result.dataUrl;
+                        img.onload = () => this.relayout();
+                        img.onerror = () => {
+                            if (!row.isConnected) return;
+                            showAttachmentMessage(row, "attachment.loadFailed", retry);
+                            this.relayout();
+                        };
+                    } else {
+                        const card = row.createDiv({ cls: "dida-task-detail-attachment-file" });
+                        const iconEl = card.createSpan({ cls: "dida-task-detail-attachment-file-icon" });
+                        setIconElement(iconEl, getAttachmentFileIconName(ref.fileName));
+                        const metaEl = card.createDiv({ cls: "dida-task-detail-attachment-file-meta" });
+                        const nameEl = metaEl.createSpan({
+                            cls: "dida-task-detail-attachment-file-name",
+                            text: ref.fileName
+                        });
+                        setTooltip(nameEl, ref.fileName);
+                        const sizeText = formatAttachmentFileSize(result.size);
+                        if (sizeText) {
+                            metaEl.createSpan({
+                                cls: "dida-task-detail-attachment-file-size",
+                                text: sizeText
+                            });
+                        }
+                    }
+                } else if (result.status === "mobile") {
+                    showAttachmentMessage(row, "attachment.mobileUnsupported");
+                } else if (result.status === "login-required") {
+                    showAttachmentMessage(row, "attachment.loginRequired", retry);
+                } else {
+                    showAttachmentMessage(row, "attachment.loadFailed", retry);
+                }
+                this.relayout();
+            }).catch(() => {
+                if ((row as any).__attachmentRequest !== requestVersion || !row.isConnected) return;
+                showAttachmentMessage(row, "attachment.loadFailed", retry);
+                this.relayout();
+            });
+        };
+        const serializeEditorNodes = (nodes: NodeListOf<ChildNode> | ChildNode[]): string => {
+            const parts: string[] = [];
+            const walk = (node: Node) => {
+                if (node.nodeType === 3) {
+                    parts.push((node.nodeValue || "").replace(/\u200b/g, ""));
+                    return;
+                }
+                if (node.nodeType !== 1) return;
+                const el = node as HTMLElement;
+                const markdown = el.getAttribute("data-attachment-markdown");
+                if (markdown !== null) {
+                    parts.push(markdown);
+                    return;
+                }
+                if (el.tagName === "BR") {
+                    parts.push("\n");
+                    return;
+                }
+                el.childNodes.forEach(walk);
+            };
+            for (const node of Array.from(nodes)) walk(node);
+            return parts.join("");
+        };
+        const serializeEditor = (): string => serializeEditorNodes(contentEditor.childNodes);
+        let selectedAttachment: HTMLElement | null = null;
+        let clearSelectedAttachment: () => void = () => { };
+        let selectAttachmentWidget: (widget: HTMLElement) => void = () => { };
+        let openAttachmentContextMenu: (widget: HTMLElement, ref: any, event: MouseEvent) => void = () => { };
+        let deleteAttachmentWidgets: (widgets: HTMLElement[]) => void = () => { };
+        const makeAttachmentWidget = (ref: { sid: string; fileName: string; isImage: boolean; raw?: string }) => {
+            const doc = contentEditor.ownerDocument || document;
+            const widget = doc.createElement("span") as HTMLElement;
+            widget.className = "dida-task-detail-attachment dida-task-detail-attachment-inline";
+            widget.setAttribute("contenteditable", "false");
+            widget.setAttribute("data-attachment-sid", ref.sid);
+            widget.setAttribute("data-attachment-markdown", ref.raw || `![${ref.isImage ? "image" : "file"}](${ref.sid}/${encodeURIComponent(ref.fileName)})`);
+            (widget as any).__attachmentRef = ref;
+            widget.addEventListener("mousedown", (event) => {
+                event.stopPropagation();
+                const target = event.target as Element | null;
+                if (!target?.closest?.("button")) event.preventDefault();
+            });
+            widget.addEventListener("click", (event) => {
+                const target = event.target as Element | null;
+                if (target?.closest?.("button")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                selectAttachmentWidget(widget);
+            });
+            widget.addEventListener("contextmenu", (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openAttachmentContextMenu(widget, ref, event);
+            });
+            loadAttachmentIntoRow(widget, ref);
+            return widget;
+        };
+        const isAttachmentWidgetNode = (node: Node | null | undefined): boolean => {
+            if (!node || node.nodeType !== 1) return false;
+            return (node as HTMLElement).getAttribute("data-attachment-markdown") !== null;
+        };
+        const ensureEditorEdgeSentinels = () => {
+            if (!contentEditor.firstChild) return;
+            const doc = contentEditor.ownerDocument || document;
+            if (isAttachmentWidgetNode(contentEditor.firstChild)) {
+                contentEditor.insertBefore(doc.createTextNode("\u200b"), contentEditor.firstChild);
+            }
+            if (isAttachmentWidgetNode(contentEditor.lastChild)) {
+                contentEditor.appendChild(doc.createTextNode("\u200b"));
+            }
+        };
+        const renderEditor = (value: string) => {
+            const normalized = normalizeAttachmentLayout(value);
+            editorValue = normalized;
+            contentEditor.empty();
+            contentEditor.setAttribute("data-placeholder", plugin.t("timeline.contentPlaceholder"));
+            const segments = parseTaskAttachmentSegments(normalized);
+            const doc = contentEditor.ownerDocument || document;
+            for (const segment of segments) {
+                if (segment.type === "attachment") {
+                    contentEditor.appendChild(makeAttachmentWidget(segment.ref));
+                } else if (segment.text) {
+                    contentEditor.appendChild(doc.createTextNode(segment.text));
+                }
+            }
+            ensureEditorEdgeSentinels();
+            contentEditor.toggleClass("is-empty", !editorValue);
+        };
+        let handleEditorInput: () => void = () => { };
+        const applyEditorInput = () => {
+            editorValue = normalizeAttachmentLayout(serializeEditor());
+            contentEditor.toggleClass("is-empty", !editorValue);
+            this.relayout();
+        };
+        handleEditorInput = applyEditorInput;
+        const getEditorRange = (): Range | null => {
+            const doc = contentEditor.ownerDocument || document;
+            const selection = (doc.defaultView || window).getSelection();
+            if (!selection || selection.rangeCount === 0) return null;
+            const range = selection.getRangeAt(0);
+            if (!contentEditor.contains(range.startContainer) || !contentEditor.contains(range.endContainer)) return null;
+            return range.cloneRange();
+        };
+        const createEditorEndRange = (): Range => {
+            const doc = contentEditor.ownerDocument || document;
+            const range = doc.createRange();
+            range.selectNodeContents(contentEditor);
+            range.collapse(false);
+            return range;
+        };
+        const setCaretRange = (range: Range) => {
+            const doc = contentEditor.ownerDocument || document;
+            const selection = (doc.defaultView || window).getSelection();
+            if (!selection) return;
+            selection.removeAllRanges();
+            selection.addRange(range);
+        };
+        const isIgnorableAttachmentText = (node: Node | null | undefined): boolean => {
+            return !!node && node.nodeType === 3 && !(node.nodeValue || "").replace(/\u200b/g, "");
+        };
+        const skipIgnorableAttachmentText = (node: Node | null, direction: -1 | 1): Node | null => {
+            let current = node;
+            while (current && isIgnorableAttachmentText(current)) {
+                current = direction < 0 ? current.previousSibling : current.nextSibling;
+            }
+            return current;
+        };
+        const findAdjacentAttachmentWidget = (range: Range, direction: -1 | 1): HTMLElement | null => {
+            const node = range.startContainer;
+            const offset = range.startOffset;
+            if (node.nodeType === 3) {
+                const text = node.nodeValue || "";
+                if (direction < 0) {
+                    if (text.slice(0, offset).replace(/\u200b/g, "").length > 0) return null;
+                    const prev = skipIgnorableAttachmentText(node.previousSibling, -1);
+                    return isAttachmentWidgetNode(prev) ? prev as HTMLElement : null;
+                }
+                if (text.slice(offset).replace(/\u200b/g, "").length > 0) return null;
+                const next = skipIgnorableAttachmentText(node.nextSibling, 1);
+                return isAttachmentWidgetNode(next) ? next as HTMLElement : null;
+            }
+            if (node.nodeType === 1) {
+                if (direction < 0) {
+                    let child: Node | null = node.childNodes[Math.max(0, offset - 1)] || null;
+                    child = skipIgnorableAttachmentText(child, -1);
+                    return isAttachmentWidgetNode(child) ? child as HTMLElement : null;
+                }
+                let child: Node | null = node.childNodes[offset] || null;
+                child = skipIgnorableAttachmentText(child, 1);
+                return isAttachmentWidgetNode(child) ? child as HTMLElement : null;
+            }
+            return null;
+        };
+        const finishAttachmentDeletion = (refs: Array<{ sid: string; fileName?: string; isImage?: boolean }>) => {
+            clearSelectedAttachment();
+            ensureEditorEdgeSentinels();
+            handleEditorInput();
+            flushContentNow();
+            this.relayout();
+            const validRefs = refs.filter(ref => !!ref?.sid);
+            const reader = plugin.attachmentReader;
+            if (reader && validRefs.length > 0) {
+                const update = this.contentField === "desc" ? { desc: editorValue } : { content: editorValue };
+                void reader.deactivateAttachments(currentTask, validRefs, update).then((ok) => {
+                    if (!ok) console.warn("[DidaFocus] Failed to deactivate attachment on Dida");
+                }).catch(() => { });
+            }
+        };
+        clearSelectedAttachment = () => {
+            if (selectedAttachment) {
+                selectedAttachment.removeClass("is-selected");
+                selectedAttachment = null;
+            }
+        };
+        selectAttachmentWidget = (widget: HTMLElement) => {
+            if (selectedAttachment === widget) return;
+            clearSelectedAttachment();
+            selectedAttachment = widget;
+            widget.addClass("is-selected");
+            contentEditor.focus();
+            const doc = contentEditor.ownerDocument || document;
+            const range = doc.createRange();
+            range.setStartAfter(widget);
+            range.collapse(true);
+            setCaretRange(range);
+        };
+        deleteAttachmentWidgets = (widgets: HTMLElement[]) => {
+            const unique = widgets.filter((widget, index) => widget && widgets.indexOf(widget) === index && contentEditor.contains(widget));
+            if (unique.length === 0) return;
+            const refs = unique.map(widget => (widget as any).__attachmentRef || {
+                sid: widget.getAttribute("data-attachment-sid") || "",
+                fileName: widget.getAttribute("data-attachment-filename") || "attachment",
+                isImage: true
+            }).filter(ref => !!ref.sid);
+            const doc = contentEditor.ownerDocument || document;
+            const first = unique[0];
+            const parent = first.parentNode || contentEditor;
+            const index = Array.from(parent.childNodes).indexOf(first);
+            for (const widget of unique) {
+                try { widget.remove(); } catch (error) { }
+            }
+            finishAttachmentDeletion(refs);
+            try {
+                const range = doc.createRange();
+                range.setStart(parent, Math.max(0, Math.min(index, parent.childNodes.length)));
+                range.collapse(true);
+                setCaretRange(range);
+            } catch (error) { }
+            contentEditor.focus();
+        };
+        const saveDataUrlToDisk = async (fileName: string, dataUrl: string, mime?: string) => {
+            const match = /^data:([^,]*?),(.*)$/s.exec(dataUrl || "");
+            if (!match) {
+                new Notice(plugin.t("attachment.downloadFailed"));
+                return;
+            }
+            const isBase64 = match[1].includes(";base64");
+            const payload = match[2];
+            let bytes: Uint8Array;
+            if (isBase64) {
+                const binary = atob(payload);
+                bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            } else {
+                bytes = new TextEncoder().encode(decodeURIComponent(payload));
+            }
+            const contentType = mime || match[1].split(";")[0] || "application/octet-stream";
+            if (!Platform.isMobile) {
+                try {
+                    const electron: any = (window as any).electron?.remote ? (window as any).electron : await import("electron");
+                    const remote = electron?.remote || electron?.default?.remote;
+                    const dialog = remote?.dialog;
+                    if (dialog?.showSaveDialog) {
+                        const result = await dialog.showSaveDialog({ defaultPath: fileName || "attachment" });
+                        if (result?.canceled || !result?.filePath) return;
+                        // @ts-ignore - fs is only loaded in the desktop Electron renderer.
+                        const fs: any = await import("fs");
+                        const fsApi = fs?.promises ? fs : (fs?.default || fs);
+                        await fsApi.promises.writeFile(result.filePath, bytes);
+                        new Notice(plugin.t("attachment.downloaded", { path: result.filePath }));
+                        return;
+                    }
+                } catch (error) { }
+            }
+            try {
+                const blob = new Blob([bytes], { type: contentType });
+                const url = URL.createObjectURL(blob);
+                const doc = contentEditor.ownerDocument || document;
+                const anchor = doc.createElement("a");
+                anchor.href = url;
+                anchor.download = fileName || "attachment";
+                anchor.style.display = "none";
+                (doc.body || doc.documentElement).appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+                setTimeout(() => { try { URL.revokeObjectURL(url); } catch (error) { } }, 1000);
+            } catch (error) {
+                new Notice(plugin.t("attachment.downloadFailed"));
+            }
+        };
+        const downloadAttachmentWidget = async (widget: HTMLElement, ref: { fileName?: string; sid?: string; isImage?: boolean; raw?: string }) => {
+            const fileName = ref.fileName || "attachment";
+            let dataUrl = String((widget as any).__attachmentDataUrl || "");
+            let mime = String((widget as any).__attachmentMime || "");
+            if (!dataUrl) {
+                const reader = plugin.attachmentReader;
+                if (reader) {
+                    const result = await reader.loadAttachment(currentTask, ref as any);
+                    if (result.status === "ok") {
+                        dataUrl = result.dataUrl;
+                        mime = result.mime;
+                        (widget as any).__attachmentDataUrl = dataUrl;
+                        (widget as any).__attachmentMime = mime;
+                    }
+                }
+            }
+            if (!dataUrl) {
+                new Notice(plugin.t("attachment.downloadFailed"));
+                return;
+            }
+            await saveDataUrlToDisk(fileName, dataUrl, mime);
+        };
+        openAttachmentContextMenu = (widget: HTMLElement, ref: any, event: MouseEvent) => {
+            const menu = new Menu();
+            menu.addItem((item) => item
+                .setTitle(plugin.t("attachment.download"))
+                .setIcon("download")
+                .onClick(() => { void downloadAttachmentWidget(widget, ref); })
+            );
+            menu.addItem((item) => item
+                .setTitle(plugin.t("attachment.delete"))
+                .setIcon("trash-2")
+                .setWarning(true)
+                .onClick(() => { deleteAttachmentWidgets([widget]); })
+            );
+            menu.showAtMouseEvent(event);
+        };
+        const computeRangeOffsets = (range: Range): { start: number; end: number } => {
+            const doc = contentEditor.ownerDocument || document;
+            const startRange = doc.createRange();
+            startRange.selectNodeContents(contentEditor);
+            startRange.setEnd(range.startContainer, range.startOffset);
+            const endRange = doc.createRange();
+            endRange.selectNodeContents(contentEditor);
+            endRange.setEnd(range.endContainer, range.endOffset);
+            return {
+                start: serializeEditorNodes(startRange.cloneContents().childNodes).length,
+                end: serializeEditorNodes(endRange.cloneContents().childNodes).length
+            };
+        };
+        const insertTextAtCursor = (text: string) => {
+            const doc = contentEditor.ownerDocument || document;
+            let range = getEditorRange();
+            if (!range) range = createEditorEndRange();
+            const startEl = range.startContainer.nodeType === 1
+                ? range.startContainer as Element
+                : range.startContainer.parentElement;
+            const widget = startEl?.closest?.("[data-attachment-markdown]");
+            if (widget && contentEditor.contains(widget) && range.collapsed) {
+                range = doc.createRange();
+                range.setStartAfter(widget);
+                range.collapse(true);
+            }
+            range.deleteContents();
+            const textNode = doc.createTextNode(text);
+            range.insertNode(textNode);
+            const afterRange = doc.createRange();
+            afterRange.setStartAfter(textNode);
+            afterRange.collapse(true);
+            setCaretRange(afterRange);
+            handleEditorInput();
+        };
+        renderEditor(contentValue);
+        contentEditor.addEventListener("mousedown", (event) => {
+            const target = event.target as Element | null;
+            if (!target?.closest?.("[data-attachment-markdown]")) clearSelectedAttachment();
+        });
+        contentEditor.addEventListener("input", handleEditorInput);
+        contentEditor.addEventListener("keydown", (event) => {
+            if (event.isComposing) return;
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) return;
+            if (event.key === "Backspace" || event.key === "Delete") {
+                if (selectedAttachment && contentEditor.contains(selectedAttachment)) {
+                    event.preventDefault();
+                    deleteAttachmentWidgets([selectedAttachment]);
+                    return;
+                }
+                const range = getEditorRange();
+                if (range) {
+                    if (!range.collapsed) {
+                        const widgets = Array.from(contentEditor.querySelectorAll<HTMLElement>("[data-attachment-markdown]"))
+                            .filter(widget => {
+                                try { return range.intersectsNode(widget); } catch (error) { return false; }
+                            });
+                        if (widgets.length > 0) {
+                            event.preventDefault();
+                            const refs = widgets.map(widget => (widget as any).__attachmentRef).filter(ref => !!ref?.sid);
+                            try { range.deleteContents(); } catch (error) { }
+                            finishAttachmentDeletion(refs);
+                            contentEditor.focus();
+                            return;
+                        }
+                    } else {
+                        const adjacent = findAdjacentAttachmentWidget(range, event.key === "Backspace" ? -1 : 1);
+                        if (adjacent) {
+                            event.preventDefault();
+                            deleteAttachmentWidgets([adjacent]);
+                            return;
+                        }
+                    }
+                }
+            }
+            if (event.key === "Enter") {
+                event.preventDefault();
+                insertTextAtCursor("\n");
+            }
+        });
+        const getClipboardFiles = (event: ClipboardEvent): File[] => {
+            const files: File[] = [];
+            const items = Array.from(event.clipboardData?.items || []);
+            for (const item of items) {
+                if (item.kind !== "file") continue;
+                const file = item.getAsFile?.();
+                if (file) files.push(file);
+            }
+            if (files.length === 0) {
+                for (const file of Array.from(event.clipboardData?.files || [])) {
+                    if (file) files.push(file);
+                }
+            }
+            return files;
+        };
+        const uploadPastedFiles = async (files: File[], initialRange: Range) => {
+            const reader = plugin.attachmentReader;
+            if (!reader) {
+                new Notice(plugin.t("attachment.uploadFailed"));
+                return;
+            }
+            const doc = contentEditor.ownerDocument || document;
+            let range = initialRange;
+            let rawCurrent = serializeEditor();
+            let normalizedCurrent = normalizeAttachmentLayout(rawCurrent);
+            let offsets = computeRangeOffsets(range);
+            let changed = false;
+            let hadError = false;
+            contentEditor.setAttribute("contenteditable", "false");
+            new Notice(plugin.t("attachment.uploading"));
+            for (const file of files) {
+                let nextForCallback: string | null = null;
+                let rawNextForCallback: string | null = null;
+                try {
+                    const data = await file.arrayBuffer();
+                    const result = await reader.uploadAttachment(currentTask, {
+                        data,
+                        fileName: file.name || `image-${Date.now()}.png`,
+                        mimeType: file.type || undefined
+                    }, {
+                        resolveContentUpdate: (markdown) => {
+                            rawNextForCallback = `${rawCurrent.slice(0, offsets.start)}${markdown}${rawCurrent.slice(offsets.end)}`;
+                            nextForCallback = normalizeAttachmentLayout(rawNextForCallback);
+                            return this.contentField === "desc" ? { desc: nextForCallback } : { content: nextForCallback };
+                        }
+                    });
+                    if (result.status === "ok") {
+                        const markdown = result.markdown;
+                        const rawNext = rawNextForCallback ?? `${rawCurrent.slice(0, offsets.start)}${markdown}${rawCurrent.slice(offsets.end)}`;
+                        const next = nextForCallback ?? normalizeAttachmentLayout(rawNext);
+                        range.deleteContents();
+                        const widget = makeAttachmentWidget({
+                            sid: result.sid,
+                            fileName: result.fileName,
+                            isImage: result.fileType.toUpperCase().includes("IMAGE"),
+                            raw: markdown
+                        });
+                        range.insertNode(widget);
+                        const afterRange = doc.createRange();
+                        afterRange.setStartAfter(widget);
+                        afterRange.collapse(true);
+                        range = afterRange;
+                        offsets = { start: offsets.start + markdown.length, end: offsets.start + markdown.length };
+                        rawCurrent = rawNext;
+                        normalizedCurrent = next;
+                        changed = true;
+                    } else {
+                        hadError = true;
+                        new Notice(
+                            result.status === "login-required"
+                                ? plugin.t("attachment.loginRequired")
+                                : result.status === "file-too-large"
+                                    ? plugin.t("attachment.fileTooLarge")
+                                    : plugin.t("attachment.uploadFailed")
+                        );
+                    }
+                } catch (error) {
+                    hadError = true;
+                    new Notice(plugin.t("attachment.uploadFailed"));
+                }
+            }
+            contentEditor.setAttribute("contenteditable", "true");
+            if (changed) {
+                ensureEditorEdgeSentinels();
+                editorValue = normalizedCurrent;
+                contentEditor.toggleClass("is-empty", !editorValue);
+                setCaretRange(range);
+                this.relayout();
+                flushContentNow();
+                if (!hadError) new Notice(plugin.t("attachment.uploaded"));
+            }
+            contentEditor.focus();
+        };
+        contentEditor.addEventListener("paste", (event: ClipboardEvent) => {
+            const files = getClipboardFiles(event);
+            if (files.length > 0) {
+                event.preventDefault();
+                const range = getEditorRange() || createEditorEndRange();
+                void uploadPastedFiles(files, range);
+                return;
+            }
+            const text = event.clipboardData?.getData("text/plain");
+            if (text !== null && text !== undefined) {
+                event.preventDefault();
+                insertTextAtCursor(text);
+            }
+        });
 
         // ---- 检查项 ----
         const checkSection = container.createDiv("dida-task-detail-check-items");
@@ -634,7 +1298,7 @@ export class TaskDetailsPanel {
         this.savedContent = contentValue;
         const flushDetails = async () => {
             const nextTitle = (titleInput.value || "").trim();
-            const nextContent = contentTextarea.value;
+            const nextContent = editorValue;
             if (!nextTitle) {
                 titleInput.value = this.savedTitle;
                 return;
@@ -657,9 +1321,12 @@ export class TaskDetailsPanel {
             await pending;
         };
         this.flushDetails = flushDetails;
+        flushContentNow = () => { void flushDetails(); };
 
         titleInput.addEventListener("blur", () => { void flushDetails(); });
-        contentTextarea.addEventListener("blur", () => { void flushDetails(); });
+        contentEditor.addEventListener("blur", () => {
+            void flushDetails();
+        });
         titleInput.addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
                 e.preventDefault();
@@ -667,11 +1334,11 @@ export class TaskDetailsPanel {
                 titleInput.blur();
             }
         });
-        contentTextarea.addEventListener("keydown", (e) => {
+        contentEditor.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 void flushDetails();
-                contentTextarea.blur();
+                contentEditor.blur();
             }
         });
 

@@ -238,3 +238,10 @@
 .dida-md-cm-task.is-completed {
     color: var(--text-faint);
 }
+
+
+/* 关联任务的 ^[清单] 在阅读视图会生成行内脚注；已转成清单 chip 后隐藏对应脚注与空的脚注区。 */
+.dida-inline-footnote,
+.footnotes:has(.dida-inline-footnote):not(:has(ol > li:not(.dida-inline-footnote))) {
+    display: none;
+}

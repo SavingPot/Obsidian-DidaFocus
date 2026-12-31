@@ -1,4 +1,4 @@
-import { setIcon } from "obsidian";
+import { setIcon, setTooltip } from "obsidian";
 import { buildMarkdownTaskMetaItems } from "./markdownTaskDisplayModel";
 import { ParsedTaskLine } from "./taskLineFormat";
 import { renderTaskTitleContent } from "./taskCardRenderer";
@@ -12,6 +12,8 @@ export interface MarkdownTaskDisplayContext {
     onScheduleClick?(anchor: HTMLElement, parsed: ParsedTaskLine): void;
     onPriorityClick?(anchor: HTMLElement, parsed: ParsedTaskLine): void;
     onProjectClick?(anchor: HTMLElement, parsed: ParsedTaskLine): void;
+    /** Ctrl/Cmd + 单击属性 chip 时在侧边栏定位任务。 */
+    onRevealSidebar?(parsed: ParsedTaskLine): void;
 }
 
 export function createMarkdownTaskLink(href: string, label: string): HTMLAnchorElement {
@@ -19,6 +21,7 @@ export function createMarkdownTaskLink(href: string, label: string): HTMLAnchorE
     link.className = "dida-md-task-link";
     link.setAttribute("href", href);
     link.setAttribute("aria-label", label);
+    setTooltip(link, label);
     setIcon(link, "link");
     return link;
 }
@@ -51,7 +54,7 @@ export function renderMarkdownTaskMeta(
             if (color) chip.style.setProperty("--dida-md-project-color", color);
         }
         let activate: (() => void) | null = null;
-        if ((item.kind === "date" || item.kind === "time") && context.onScheduleClick) {
+        if ((item.kind === "date" || item.kind === "time" || item.kind === "repeat") && context.onScheduleClick) {
             activate = () => context.onScheduleClick!(chip, parsed);
         } else if (item.kind === "priority" && context.onPriorityClick) {
             activate = () => context.onPriorityClick!(chip, parsed);
@@ -65,6 +68,10 @@ export function renderMarkdownTaskMeta(
             const handleActivate = (event: Event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey) && context.onRevealSidebar) {
+                    context.onRevealSidebar(parsed);
+                    return;
+                }
                 activate!();
             };
             chip.addEventListener("click", handleActivate);

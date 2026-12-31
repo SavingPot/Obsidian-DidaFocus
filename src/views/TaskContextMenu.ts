@@ -9,6 +9,7 @@ import { hasExplicitSchedule } from "../modals/datePickerSchedule";
 import { DeleteConfirmModal } from "../modals/DeleteConfirmModal";
 import { TaskParentPickerModal } from "../modals/TaskParentPickerModal";
 import { createQuickDateScheduleValue, shiftTaskScheduleDates, TaskScheduleValue } from "../taskSchedule";
+import { appendAttachmentMarkdown } from "../taskAttachments";
 import { TaskTagMenu, collectExistingTags } from "./TaskTagMenu";
 import { TaskMenuBase, addProjectMenuItems } from "./TaskMenuBase";
 import type DidaFocusPlugin from "../main";
@@ -184,6 +185,11 @@ export class TaskContextMenu extends TaskMenuBase {
             icon: "list-tree",
             label: this.t("taskContextMenu.addSubtask"),
             onClick: () => this.addSubtask()
+        });
+        this.addMenuItem(root, {
+            icon: "paperclip",
+            label: this.t("taskContextMenu.addAttachment"),
+            onClick: () => this.pickAttachmentFiles()
         });
         this.addMenuItem(root, {
             icon: "link",
@@ -446,6 +452,88 @@ export class TaskContextMenu extends TaskMenuBase {
         if (index === -1) return;
         this.close();
         await this.view.setTaskPriority(index, priority);
+    }
+
+    private pickAttachmentFiles(): void {
+        const index = this.resolveIndexOrNotify();
+        if (index === -1) return;
+        const task = this.view.plugin.settings.tasks[index];
+        if (!task) return;
+        this.close();
+        const doc = this.view.containerEl?.ownerDocument || document;
+        const input = doc.createElement("input");
+        input.type = "file";
+        input.multiple = true;
+        input.style.display = "none";
+        const cleanup = () => {
+            try { input.remove(); } catch (error) { }
+        };
+        input.onchange = () => {
+            const files = Array.from(input.files || []);
+            cleanup();
+            if (files.length > 0) void this.uploadAttachmentFiles(task, files);
+        };
+        input.addEventListener("cancel", cleanup);
+        doc.body.appendChild(input);
+        input.click();
+    }
+
+    private async uploadAttachmentFiles(task: DidaTask, files: File[]): Promise<void> {
+        const plugin = this.view.plugin;
+        const reader = plugin.attachmentReader;
+        if (!reader) {
+            new Notice(this.t("attachment.uploadFailed"));
+            return;
+        }
+        const contentField = task.kind === "CHECKLIST" ? "desc" : "content";
+        let current = contentField === "desc" ? (task.desc || "") : (task.content || "");
+        let changed = false;
+        let hadError = false;
+        new Notice(this.t("attachment.uploading"));
+        for (const file of files) {
+            let nextForCallback: string | null = null;
+            try {
+                const data = await file.arrayBuffer();
+                const result = await reader.uploadAttachment(task, {
+                    data,
+                    fileName: file.name || "file",
+                    mimeType: file.type || undefined
+                }, {
+                    resolveContentUpdate: (markdown) => {
+                        nextForCallback = appendAttachmentMarkdown(current, markdown);
+                        return contentField === "desc" ? { desc: nextForCallback } : { content: nextForCallback };
+                    }
+                });
+                if (result.status === "ok") {
+                    current = nextForCallback ?? appendAttachmentMarkdown(current, result.markdown);
+                    changed = true;
+                } else {
+                    hadError = true;
+                    new Notice(
+                        result.status === "login-required"
+                            ? this.t("attachment.loginRequired")
+                            : result.status === "file-too-large"
+                                ? this.t("attachment.fileTooLarge")
+                                : this.t("attachment.uploadFailed")
+                    );
+                }
+            } catch (error) {
+                hadError = true;
+                new Notice(this.t("attachment.uploadFailed"));
+            }
+        }
+        if (!changed) return;
+        const latestIndex = this.view.resolveTaskOriginalIndex(task);
+        const target = latestIndex !== -1 ? plugin.settings.tasks[latestIndex] : task;
+        if (!target) return;
+        if (target.items && target.items.length > 0) {
+            target.content = current;
+            target.desc = current;
+        }
+        const pending = plugin.saveTaskDetails(latestIndex !== -1 ? latestIndex : this.view.resolveTaskOriginalIndex(task), target.title, current, contentField);
+        this.view.renderTaskList();
+        await pending;
+        if (!hadError) new Notice(this.t("attachment.uploaded"));
     }
 
     private addSubtask(): void {
