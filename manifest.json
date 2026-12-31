@@ -5,6 +5,5 @@
 	"description": "Sync tasks between Dida365 or TickTick and your notes, with subtask support in the time block view.",
 	"author": "SavingPot",
 	"authorUrl": "https://github.com/SavingPot",
-	"isDesktopOnly": false,
-	"version": "2.5.1"
+	"isDesktopOnly": false
 }
