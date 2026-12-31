@@ -11,6 +11,7 @@ import { ProjectPickerMenu } from "./ProjectPickerMenu";
 import { addTaskPriorityMenuItems } from "./priorityMenu";
 
 export const CALENDAR_TASK_SELECTABLE_SELECTOR = ".dida-calendar-task-chip[data-task-key], .dida-calendar-month-span-bar[data-task-key], .dida-time-block-all-day[data-task-key], .dida-time-block-task[data-task-key]";
+export const PROJECT_TIMELINE_TASK_SELECTABLE_SELECTOR = ".dida-pt-bar[data-task-key]";
 
 export interface TaskSelectionHost {
     plugin: DidaFocusPlugin;
@@ -24,6 +25,8 @@ export interface TaskSelectionHost {
     updateNativeTaskDueDatesBatch(tasks: DidaTask[]): Promise<void> | void;
     setTaskPriority(index: number, priority: number): Promise<any>;
     closeTaskContextMenu(): void;
+    /** 多选态需要同步选中/可选样式的元素选择器；不传时默认列表行与四象限。 */
+    getSelectionItemSelector?: () => string;
     /** 宿主自己渲染多选栏（如四象限浮窗不展示任务列表的上下操作条）。 */
     supportsSelectionBar?: () => boolean;
 }
@@ -197,15 +200,12 @@ export class TaskSelectionController {
     }
 
     private syncTaskSelectionUI() {
-        this.containerEl.querySelectorAll<HTMLElement>(".dida-task-item[data-task-key], .dida-quadrant-task[data-task-key]").forEach((row) => {
-            const key = row.getAttribute("data-task-key") || "";
-            row.classList.toggle("is-task-selected", !!key && this.selectedTaskKeys.has(key));
-            row.classList.toggle("is-task-selectable", this.taskSelectionMode);
-        });
-        const calendarItems = this.containerEl.querySelectorAll<HTMLElement>(CALENDAR_TASK_SELECTABLE_SELECTOR);
-        if (calendarItems.length) {
+        const selector = this.host.getSelectionItemSelector?.()
+            || ".dida-task-item[data-task-key], .dida-quadrant-task[data-task-key]";
+        const items = this.containerEl.querySelectorAll<HTMLElement>(selector);
+        if (items.length) {
             const taskByKey = this.buildTaskKeyMap();
-            calendarItems.forEach((item) => {
+            items.forEach((item) => {
                 const key = item.getAttribute("data-task-key") || "";
                 const selected = !!key && this.selectedTaskKeys.has(key);
                 item.classList.toggle("is-task-selected", selected);

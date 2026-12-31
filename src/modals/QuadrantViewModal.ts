@@ -204,6 +204,24 @@ export class QuadrantViewModal {
             this.closeTaskContextMenu();
         }
         this.syncDetailsAfterRender();
+        this.syncTaskActiveHighlight();
+    }
+
+    /** 详情浮层 / 右键菜单指向的任务加深底色并描边。 */
+    private syncTaskActiveHighlight(): void {
+        if (!this.contentEl) return;
+        const detailsTask = this.taskDetailsTask;
+        const menuTask = this.contextMenu?.getTask() || null;
+        const matches = (el: HTMLElement, task: DidaTask | null): boolean => {
+            if (!task) return false;
+            const key = getDidaTaskTreeKey(task);
+            if (key && el.getAttribute("data-task-key") === key) return true;
+            const id = task.id || "";
+            return !!id && el.getAttribute("data-task-id") === id;
+        };
+        this.contentEl.querySelectorAll<HTMLElement>(".dida-quadrant-task").forEach((el) => {
+            el.classList.toggle("is-task-active", matches(el, detailsTask) || matches(el, menuTask));
+        });
     }
 
     private collectKeyedChildren(container: HTMLElement): Map<string, HTMLElement> {
@@ -522,8 +540,10 @@ export class QuadrantViewModal {
         this.closeTaskContextMenu();
         const menu = new TaskContextMenu(this.getMenuHost(), task, item, () => {
             if (this.contextMenu === menu) this.contextMenu = null;
+            this.syncTaskActiveHighlight();
         });
         this.contextMenu = menu;
+        this.syncTaskActiveHighlight();
         try {
             menu.openAt(event);
         } catch (error) {
@@ -536,6 +556,7 @@ export class QuadrantViewModal {
         const menu = this.contextMenu;
         this.contextMenu = null;
         menu?.close();
+        this.syncTaskActiveHighlight();
     }
 
     private getMenuHost(): TaskContextMenuHost {
@@ -641,7 +662,13 @@ export class QuadrantViewModal {
                 if (targetIndex !== -1) return this.setTaskPriority(targetIndex, priority);
             },
             onScheduleChange: (targetIndex, value) => this.updateTaskSchedule(targetIndex, value),
-            onRequestClose: () => popup.close()
+            onRequestClose: () => popup.close(),
+            onMoreActions: (event) => {
+                const liveTask = this.taskDetailsTask || task;
+                const row = this.findQuadrantRowElement(liveTask) || item;
+                popup.close();
+                if (liveTask && row) this.openTaskContextMenu(liveTask, row, event);
+            }
         });
         popup.setFlushHandler(() => panel.flush());
         popup.reposition();
@@ -665,12 +692,14 @@ export class QuadrantViewModal {
                     this.taskDetailsTask = null;
                     this.taskDetailsTab = "task-tab";
                 }
+                this.syncTaskActiveHighlight();
             }
         });
         this.taskDetailsPopup = popup;
         this.taskDetailsTask = currentTask;
         this.taskDetailsTab = "task-tab";
         this.mountTaskDetails(popup, item, currentTask, "task-tab");
+        this.syncTaskActiveHighlight();
     }
 
     private async updateTaskSchedule(index: number, value: TaskScheduleValue | null) {

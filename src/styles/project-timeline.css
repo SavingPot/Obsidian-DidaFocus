@@ -425,6 +425,12 @@
     box-sizing: border-box;
     overflow: hidden;
     box-shadow: none;
+    transition: left 0.30s ease, top 0.30s ease, width 0.30s ease;
+}
+
+.dida-project-timeline-window.is-task-dragging .dida-pt-bar,
+.dida-project-timeline-window.is-task-dragging .dida-pt-bar * {
+    pointer-events: none;
 }
 
 .dida-pt-bar:hover {
@@ -454,6 +460,7 @@
     cursor: default;
     box-shadow: 0 0 0 2px var(--interactive-accent);
     overflow: hidden;
+    transition: none;
 }
 
 .dida-pt-bar-draft-meta {
@@ -502,6 +509,19 @@
     border-bottom-right-radius: 0;
 }
 
+.dida-pt-bar.is-task-selected {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+    background-image: linear-gradient(
+        color-mix(in srgb, var(--interactive-accent) 22%, transparent),
+        color-mix(in srgb, var(--interactive-accent) 22%, transparent)
+    );
+}
+
+.dida-pt-bar.is-task-selectable {
+    cursor: pointer;
+}
+
 .dida-pt-bar.is-details-open,
 .dida-pt-bar.is-block-drag-armed {
     box-shadow: 0 0 0 2px var(--interactive-accent);
@@ -512,6 +532,7 @@
     cursor: grabbing;
     opacity: 0.96;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), 0 0 0 1.5px var(--interactive-accent);
+    transition: none;
 }
 
 .dida-pt-bar-title {

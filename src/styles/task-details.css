@@ -33,6 +33,130 @@
     margin-bottom: var(--dida-space-4);
 }
 
+/* 任务详情顶部工具行（对齐官方详情）：左完成勾选 + 日期/时间，右优先级旗帜 */
+.dida-task-detail-toolbar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-8);
+    min-height: 28px;
+    margin-bottom: 0;
+    padding-bottom: var(--dida-space-6);
+}
+
+.dida-task-detail-toolbar::after {
+    content: "";
+    position: absolute;
+    left: -14px;
+    right: -14px;
+    bottom: 0;
+    height: 1px;
+    background: color-mix(in srgb, var(--background-modifier-border) 68%, transparent);
+    pointer-events: none;
+}
+
+.dida-task-details .dida-task-detail-toolbar input[type="checkbox"].dida-task-detail-complete-checkbox {
+    margin: 0;
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    flex: 0 0 auto;
+    border-radius: 4px;
+    position: static;
+    transform: none;
+}
+
+.dida-task-detail-toolbar-separator {
+    width: 1px;
+    height: 14px;
+    flex: 0 0 auto;
+    background: color-mix(in srgb, var(--background-modifier-border) 68%, transparent);
+}
+
+.dida-task-detail-toolbar .dida-task-detail-date {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dida-space-4);
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 72px);
+    padding: 1px 5px;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dida-task-detail-toolbar .dida-task-detail-date .dida-task-detail-reminder-icon svg {
+    width: 10px;
+    height: 10px;
+}
+
+.dida-task-detail-toolbar .dida-task-detail-priority-btn {
+    margin-left: auto;
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+}
+
+.dida-task-detail-toolbar .dida-task-detail-priority-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+.dida-task-detail-progress.is-empty + .dida-task-detail-toolbar {
+    margin-top: 12px;
+}
+
+.dida-task-details .dida-task-detail-header {
+    margin-top: var(--dida-space-6);
+}
+
+.dida-task-details .dida-task-detail-title-input {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.dida-task-details .dida-task-detail-textarea {
+    min-height: 56px;
+    font-size: 14px;
+}
+
+.dida-task-details .dida-task-detail-footer {
+    flex-wrap: nowrap;
+    gap: var(--dida-space-8);
+    margin-top: var(--dida-space-16);
+    padding-top: 0;
+    border-top: none;
+}
+
+.dida-task-details .dida-task-detail-project {
+    flex: 0 1 auto;
+    max-width: calc(100% - 132px);
+    min-width: 0;
+}
+
+.dida-task-detail-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-8);
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+.dida-task-detail-links {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-4);
+    min-width: 0;
+}
+
+.dida-task-detail-links:empty {
+    display: none;
+}
+
 .dida-task-detail-title-input:focus, .dida-task-detail-title-input:focus-visible {
     border: none !important;
     box-shadow: none !important;
@@ -224,7 +348,7 @@
 }
 
 .dida-task-detail-footer .dida-task-jump-btn {
-    margin-left: auto;
+    margin-left: 0;
     height: auto;
     padding: 0;
     font-size: 12px;
@@ -521,10 +645,8 @@
     padding: 10px 12px;
 }
 
-/* 手机端任务详情右下角「⋯」：打开原右键菜单（复合选择器压过 Obsidian 全局 button 样式，AGENTS §4 第 12 条） */
+/* 任务详情右下角「⋯」：桌面与手机都显示，打开原右键菜单（复合选择器压过 Obsidian 全局 button 样式，AGENTS §4 第 12 条） */
 .dida-task-detail-footer .dida-task-detail-more-btn {
-    order: 99;
-    margin-left: auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -779,8 +901,8 @@ Obsidian 全局 input[type="text"] / input[type="checkbox"] / button:not(.clicka
     stroke: currentColor;
 }
 
-/* 详情底栏日期 chip 里的提醒铃铛 */
-.dida-task-detail-footer .dida-task-detail-date {
+/* 详情日期 chip（顶部工具行）里的提醒铃铛 */
+.dida-task-details .dida-task-detail-date {
     display: inline-flex;
     align-items: center;
     gap: var(--dida-space-4);

@@ -10,7 +10,9 @@ import { resolveTaskIndex } from "../taskIndex";
 import { isTaskAbandoned } from "../taskStatus";
 import type { TaskScheduleSource, TaskScheduleValue } from "../taskSchedule";
 import { TaskDetailsPanel, TaskDetailsPopup } from "../views/TaskDetailsPanel";
-import { TaskContextMenu, TaskContextMenuHost, TaskContextMenuSelection } from "../views/TaskContextMenu";
+import { TaskContextMenu, TaskContextMenuHost } from "../views/TaskContextMenu";
+import { PROJECT_TIMELINE_TASK_SELECTABLE_SELECTOR, TaskSelectionController } from "../views/TaskSelectionController";
+import { createSelectionMarquee, SelectionMarqueeController } from "../selectionMarquee";
 import { PomodoroController } from "../views/PomodoroController";
 import { duplicateTaskFromHost } from "../views/taskDuplicate";
 import { openAddTaskModal } from "./addTaskModalHost";
@@ -19,7 +21,8 @@ import { KeyedNodeEntry, reconcileKeyedChildren } from "../domReconciler";
 import { CalendarColorModeControl, getCalendarTaskPaintForTask } from "../views/calendarColorModeControl";
 import { attachTaskDrag, TaskDragPoint } from "../views/taskDragGesture";
 import { bindInlineTaskDraftListeners } from "../views/inlineTaskDraft";
-import { updateNativeTaskScheduleLines } from "../nativeTaskSchedule";
+import { updateNativeTaskScheduleLines, updateNativeTaskScheduleLinesBatch } from "../nativeTaskSchedule";
+import { applyTaskScheduleValueToTask } from "../taskHostActions";
 import { commitTaskScheduleChange, TaskScheduleCommitQueue } from "../taskScheduleCommit";
 import { layerManagerFor } from "../layerManager";
 import {
@@ -82,6 +85,10 @@ interface ActiveTimelineGesture {
     anchorDay: Date;
     baseSource: TaskScheduleSource | null;
     baseScheduleValue?: TaskScheduleValue | null;
+    /** 多选整组拖动：各选中任务拖拽前的排期快照（仅 move 且选中多个任务时存在）。 */
+    batchSources?: Map<string, TaskScheduleSource>;
+    /** 多选整组拖动时每个任务的当前预览跨度。 */
+    batchPreviewSpans?: Map<string, ProjectTimelineTaskSpan>;
     lastPoint: TaskDragPoint;
     lastValue: TaskScheduleValue | null;
     lastPreviewSpan: ProjectTimelineTaskSpan | null;
@@ -155,6 +162,8 @@ export class ProjectTimelineModal {
     private taskDetailsTask: DidaTask | null = null;
     private taskDetailsTab = "task-tab";
     private contextMenu: TaskContextMenu | null = null;
+    private selection: TaskSelectionController;
+    private selectionMarquee: SelectionMarqueeController;
     private pomodoro: PomodoroController;
     private colorModeControl: CalendarColorModeControl;
 
@@ -195,6 +204,31 @@ export class ProjectTimelineModal {
             plugin,
             t: (key, params) => plugin.t(key, params),
             getLanguage: () => plugin.getUiLanguage()
+        });
+        this.selection = new TaskSelectionController({
+            plugin: this.plugin,
+            app,
+            getContainerEl: () => this.contentEl || this.windowElement || document.body,
+            t: (key, params) => this.plugin.t(key, params),
+            renderTaskList: () => this.render(),
+            buildTaskKeyMap: () => this.buildTaskKeyMap(),
+            resolveTaskOriginalIndex: (task) => this.resolveIndex(task),
+            applyTaskScheduleValue: (task, value) => applyTaskScheduleValueToTask(this.plugin, task, value),
+            updateNativeTaskDueDatesBatch: (tasks) => this.updateNativeTaskDueDatesBatch(tasks),
+            setTaskPriority: (index, priority) => this.setTaskPriority(index, priority),
+            closeTaskContextMenu: () => this.closeTaskContextMenu(),
+            getSelectionItemSelector: () => PROJECT_TIMELINE_TASK_SELECTABLE_SELECTOR,
+            supportsSelectionBar: () => false
+        });
+        this.selectionMarquee = createSelectionMarquee({
+            getDoc: () => this.doc,
+            getActiveTarget: () => this.windowElement,
+            getItemsRoot: () => this.contentEl,
+            itemSelector: PROJECT_TIMELINE_TASK_SELECTABLE_SELECTOR,
+            surfaceSelector: ".dida-pt-scroll",
+            canStart: () => !Platform.isMobile && !this.activeGesture,
+            getValidKeys: () => new Set(this.buildTaskKeyMap().keys()),
+            onSelect: (keys) => this.selection.selectTaskKeys(keys, { additive: true })
         });
         this.resetAxisForAnchor(this.anchorDate);
     }
@@ -250,6 +284,8 @@ export class ProjectTimelineModal {
         this.disposeActiveGesturePreview();
         this.activeGesture = null;
         this.unsubscribeTaskStore();
+        this.selectionMarquee.cancel();
+        this.selection.exitTaskSelection();
         this.closeTaskContextMenu();
         const popup = this.taskDetailsPopup;
         this.taskDetailsPopup = null;
@@ -335,6 +371,12 @@ export class ProjectTimelineModal {
         if (this.contextMenu || this.taskDetailsPopup) return;
         if (layerManagerFor(this.doc).hasOpenLayers()) return;
         if (this.doc.querySelector(".menu, .suggestion-container, .modal-container")) return;
+        if (this.selection.hasSelectionState()) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.selection.exitTaskSelection();
+            return;
+        }
         event.preventDefault();
         this.close();
     }
@@ -368,6 +410,15 @@ export class ProjectTimelineModal {
         this.contentEl = winEl.createDiv("dida-timeline-custom-window-content dida-project-timeline-content");
         winEl.addEventListener("click", (event) => event.stopPropagation());
         winEl.addEventListener("contextmenu", (event) => event.stopPropagation());
+        const gestureSignal = this.gestureAbortController?.signal;
+        this.contentEl.addEventListener("mousedown", (event) => this.selectionMarquee.handleMouseDown(event), {
+            capture: true,
+            signal: gestureSignal
+        });
+        this.contentEl.addEventListener("click", (event) => this.handleTimelineTaskClickCapture(event), {
+            capture: true,
+            signal: gestureSignal
+        });
 
         this.buildToolbar(this.contentEl);
 
@@ -734,6 +785,7 @@ export class ProjectTimelineModal {
         if (!this.contentEl || !this.scrollEl || !this.canvasEl || !this.headerRowEl || !this.cornerEl
             || !this.axisHeaderTrackEl || !this.monthBandEl || !this.columnBandEl || !this.projectRowsHostEl) return;
 
+        this.selection.beginRenderRows();
         this.syncToolbar();
         const axis = this.getAxis();
         const dayPixels = this.dayPixels;
@@ -885,6 +937,7 @@ export class ProjectTimelineModal {
         reconcileKeyedChildren(this.projectRowsHostEl, rowEntries);
         this.pruneDetachedGestureDisposers(renderedBars, renderedTracks);
         if (this.activeDraft && !this.activeDraft.trackEl.isConnected) this.disposeTimelineDraft();
+        this.selection.pruneTaskSelection();
 
         this.renderActiveGestureOverlay();
         this.syncDetailsAfterRender();
@@ -997,17 +1050,21 @@ export class ProjectTimelineModal {
             let continuesBefore = false;
             let continuesAfter = false;
             let spanDayCount = placement?.daySpan || 1;
-            const isPreviewActive = !!gesture && gesture.isDragging && gesture.kind !== "select" && gesture.taskKey === taskKey;
+            const previewSpan = gesture && gesture.isDragging && gesture.kind !== "select"
+                ? (gesture.batchPreviewSpans?.get(taskKey)
+                    || (gesture.taskKey === taskKey ? gesture.lastPreviewSpan : null))
+                : null;
+            const isPreviewActive = !!previewSpan;
 
-            if (isPreviewActive && gesture && gesture.lastPreviewSpan) {
-                const previewOffset = getProjectTimelineDayOffset(gesture.lastPreviewSpan.startDate, axis.startDate) ?? 0;
+            if (previewSpan) {
+                const previewOffset = getProjectTimelineDayOffset(previewSpan.startDate, axis.startDate) ?? 0;
                 const previewStart = Math.max(0, previewOffset);
-                const previewEnd = Math.min(axis.dayCount, previewOffset + gesture.lastPreviewSpan.daySpan);
+                const previewEnd = Math.min(axis.dayCount, previewOffset + previewSpan.daySpan);
                 left = previewStart * dayPixels + 1;
                 width = Math.max(4, (previewEnd - previewStart) * dayPixels - 2);
                 continuesBefore = previewOffset < 0;
-                continuesAfter = previewOffset + gesture.lastPreviewSpan.daySpan > axis.dayCount;
-                spanDayCount = gesture.lastPreviewSpan.daySpan;
+                continuesAfter = previewOffset + previewSpan.daySpan > axis.dayCount;
+                spanDayCount = previewSpan.daySpan;
             } else {
                 if (!placement) continue;
                 left = placement.visibleStartOffset * dayPixels + 1;
@@ -1066,15 +1123,38 @@ export class ProjectTimelineModal {
                 bar.style.setProperty("--dida-pt-bar-dark-bg", paint.darkBackground);
                 bar.style.setProperty("--dida-pt-bar-dark-text", paint.darkText);
 
-                const spanForTip = isPreviewActive && gesture?.lastPreviewSpan ? gesture.lastPreviewSpan : getProjectTimelineTaskSpan(task);
-                setTooltip(bar, this.buildBarTooltip(task, spanForTip, rawTitle, isPreviewActive ? gesture?.lastValue : null));
+                const spanForTip = previewSpan || getProjectTimelineTaskSpan(task);
+                const previewValueForTip = isPreviewActive && gesture?.lastValue && gesture.taskKey === taskKey
+                    ? gesture.lastValue
+                    : null;
+                setTooltip(bar, this.buildBarTooltip(task, spanForTip, rawTitle, previewValueForTip));
                 bar.setAttribute("data-bar-sig", barSig);
             }
             trackEntries.push({ key: taskKey, element: bar });
             renderedBarEls.push(bar);
+            this.selection.recordRenderedRowKey(taskKey);
         }
-        reconcileKeyedChildren(trackEl, trackEntries);
+        this.reconcileTrackBarsWithoutReordering(trackEl, trackEntries);
         return renderedBarEls;
+    }
+
+    /**
+     * 任务条全部是绝对定位（位置由 left/top 控制，DOM 顺序不影响布局），
+     * 若像普通列表那样用 insertBefore 重排已存在节点，浏览器会取消该节点的 CSS 过渡，
+     * 导致改期编辑后被挤开的任务条瞬移。这里只增删节点、不移动已有 bar 节点，保留 left/top/width 过渡。
+     */
+    private reconcileTrackBarsWithoutReordering(container: HTMLElement, entries: KeyedNodeEntry[]): void {
+        const desired = new Set<Element>();
+        for (const entry of entries) {
+            const element = entry.element;
+            if (!element.hasAttribute("data-keyed-managed")) element.setAttribute("data-keyed-managed", "1");
+            element.setAttribute("data-keyed-key", entry.key);
+            desired.add(element);
+            if (element.parentElement !== container) container.appendChild(element);
+        }
+        for (const child of Array.from(container.children || []) as Element[]) {
+            if (child.hasAttribute("data-keyed-managed") && !desired.has(child)) child.remove();
+        }
     }
 
     private updateTrackBackground(bgEl: HTMLElement, axis: ProjectTimelineAxis, dayPixels: number): void {
@@ -1140,7 +1220,9 @@ export class ProjectTimelineModal {
             event.stopPropagation();
             if (this.activeGesture) return;
             const task = this.findLiveTaskByKey(bar.dataset.taskKey);
-            if (task) this.openTaskContextMenu(task, this.findTaskBarElement(task) || bar, event);
+            if (!task) return;
+            if (!Platform.isMobile) this.selection.selectFromContextMenu(task);
+            this.openTaskContextMenu(task, this.findTaskBarElement(task) || bar, event);
         });
 
         // 主体移动：桌面 5px 起拖、移动端长按 280ms 起拖（共享手势模块默认阈值一致）
@@ -1410,13 +1492,32 @@ export class ProjectTimelineModal {
         const trackEl = barEl.parentElement as HTMLElement | null;
         if (!trackEl) return;
         this.closeTaskContextMenu();
-        this.closeTaskDetailsPopup();
         const baseSource: TaskScheduleSource = {
             startDate: task.startDate || null,
             dueDate: task.dueDate || null,
             isAllDay: task.isAllDay === true,
             repeatFlag: task.repeatFlag || null
         };
+        const taskKey = barEl.dataset.taskKey || "";
+        let batchSources: Map<string, TaskScheduleSource> | undefined;
+        if (kind === "move" && taskKey && this.selection.isSelected(taskKey)) {
+            const selectedTasks = this.selection.getSelectedTasksInRowOrder();
+            if (selectedTasks.length > 1) {
+                const sources = new Map<string, TaskScheduleSource>();
+                for (const selectedTask of selectedTasks) {
+                    const key = getDidaTaskTreeKey(selectedTask) || selectedTask.id;
+                    if (!key || !getProjectTimelineTaskSpan(selectedTask)) continue;
+                    sources.set(key, {
+                        startDate: selectedTask.startDate || null,
+                        dueDate: selectedTask.dueDate || null,
+                        isAllDay: selectedTask.isAllDay === true,
+                        repeatFlag: selectedTask.repeatFlag || null
+                    });
+                }
+                if (!sources.has(taskKey)) sources.set(taskKey, baseSource);
+                if (sources.size > 1) batchSources = sources;
+            }
+        }
         const laneKey = trackEl.dataset.laneKey || "";
         const project = this.getLaneInfoByKey(laneKey);
         const initialValue = kind === "move"
@@ -1424,7 +1525,7 @@ export class ProjectTimelineModal {
             : resizeProjectTimelineTaskScheduleByDays(baseSource, kind === "resize-start" ? "start" : "due", 0);
         this.activeGesture = {
             kind,
-            taskKey: barEl.dataset.taskKey || "",
+            taskKey,
             barEl,
             trackEl,
             projectKey: laneKey,
@@ -1435,6 +1536,7 @@ export class ProjectTimelineModal {
             startPointerDay: this.resolvePointerDay(trackEl, point.x, true),
             anchorDay: this.resolvePointerDay(trackEl, point.x, true),
             baseSource,
+            batchSources,
             lastPoint: point,
             lastValue: initialValue,
             lastPreviewSpan: getProjectTimelineTaskSpan(initialValue || undefined),
@@ -1521,12 +1623,31 @@ export class ProjectTimelineModal {
         this.startGestureAutoScroll();
     }
 
+    private getMoveDeltaDays(g: ActiveTimelineGesture, point: TaskDragPoint): number {
+        const currentDay = this.resolvePointerDay(g.trackEl, point.x, false);
+        return calendarDayDiff(currentDay, g.startPointerDay);
+    }
+
+    private updateBatchPreviewSpans(g: ActiveTimelineGesture, point: TaskDragPoint): void {
+        if (g.kind !== "move" || !g.batchSources) {
+            g.batchPreviewSpans = undefined;
+            return;
+        }
+        const deltaDays = this.getMoveDeltaDays(g, point);
+        const spans = new Map<string, ProjectTimelineTaskSpan>();
+        g.batchSources.forEach((source, key) => {
+            const moved = moveProjectTimelineTaskSchedule(source, deltaDays);
+            const span = getProjectTimelineTaskSpan(moved || undefined);
+            if (span) spans.set(key, span);
+        });
+        g.batchPreviewSpans = spans;
+    }
+
     private computeGestureValue(g: ActiveTimelineGesture, point: TaskDragPoint): { value: TaskScheduleValue | null; span: ProjectTimelineTaskSpan | null } {
         const axis = this.getAxis();
         let value: TaskScheduleValue | null = null;
         if ((g.kind === "move" || g.kind === "draft-move") && g.baseSource) {
-            const currentDay = this.resolvePointerDay(g.trackEl, point.x, false);
-            const deltaDays = calendarDayDiff(currentDay, g.startPointerDay);
+            const deltaDays = this.getMoveDeltaDays(g, point);
             value = moveProjectTimelineTaskSchedule(g.baseSource, deltaDays);
         } else if ((g.kind === "resize-start" || g.kind === "resize-due") && g.baseSource) {
             const currentDay = this.resolvePointerDay(g.trackEl, point.x, false);
@@ -1545,10 +1666,16 @@ export class ProjectTimelineModal {
         const g = this.activeGesture;
         if (!g || !this.scrollEl) return;
         g.lastPoint = point;
-        g.isDragging = true;
+        if (!g.isDragging) {
+            g.isDragging = true;
+            // 真正开始拖动后才屏蔽任务条 hover 并关闭详情，避免单击任务条时被提前吞掉 click。
+            if (g.kind !== "select") this.windowElement?.addClass("is-task-dragging");
+            this.closeTaskDetailsPopup();
+        }
         const { value, span } = this.computeGestureValue(g, point);
         g.lastValue = value;
         g.lastPreviewSpan = span;
+        this.updateBatchPreviewSpans(g, point);
         this.renderNowDuringGesture();
         if (g.kind === "draft-move" && value && this.activeDraft && this.activeDraft.el === g.barEl) {
             this.activeDraft.value = value;
@@ -1666,6 +1793,9 @@ export class ProjectTimelineModal {
             g.barEl.removeAttribute("data-bar-sig");
             g.barEl.classList.remove("is-gesture-dragging");
         }
+        if (this.contentEl) {
+            this.contentEl.querySelectorAll(".dida-pt-bar.is-gesture-dragging").forEach(el => el.classList.remove("is-gesture-dragging"));
+        }
     }
 
     private endActiveGesture(point: TaskDragPoint, dragged: boolean): void {
@@ -1676,9 +1806,13 @@ export class ProjectTimelineModal {
         const { value, span } = this.computeGestureValue(g, point);
         g.lastValue = value;
         g.lastPreviewSpan = span;
+        this.updateBatchPreviewSpans(g, point);
+        const batchDeltaDays = g.kind === "move" && g.batchSources ? this.getMoveDeltaDays(g, point) : 0;
+        const batchSources = g.batchSources;
 
         this.disposeActiveGesturePreview();
         this.activeGesture = null;
+        this.windowElement?.removeClass("is-task-dragging");
 
         if (g.kind === "draft-move") {
             const draft = this.activeDraft;
@@ -1709,6 +1843,17 @@ export class ProjectTimelineModal {
             return;
         }
 
+        if (batchSources && this.selection.getSelectedTasksInRowOrder().length > 1) {
+            void this.selection.applyScheduleToSelectedTasks((task) => {
+                const key = getDidaTaskTreeKey(task) || task.id;
+                const source = batchSources.get(key);
+                if (!source) return undefined;
+                return moveProjectTimelineTaskSchedule(source, batchDeltaDays);
+            }).catch(() => { });
+            this.flushDeferredStoreChanges();
+            return;
+        }
+
         const liveTask = this.findLiveTaskByKey(g.taskKey);
         if (liveTask) {
             void this.commitScheduleForTask(liveTask, value).catch(() => { });
@@ -1723,6 +1868,7 @@ export class ProjectTimelineModal {
         const g = this.activeGesture;
         // 先清空引用再清理，保证 cancel 回调重入时不会二次执行
         this.activeGesture = null;
+        this.windowElement?.removeClass("is-task-dragging");
         this.getWindow().clearTimeout(g.autoScrollTimer);
         g.autoScrollTimer = null;
         this.disposeActiveGesturePreviewFor(g);
@@ -1901,23 +2047,12 @@ export class ProjectTimelineModal {
 
     private getMenuHost(): TaskContextMenuHost {
         const containerEl = this.contentEl || this.windowElement || document.body;
-        const selection: TaskContextMenuSelection = {
-            isTaskSelectionActive: () => false,
-            getSelectedTasksInRowOrder: () => [],
-            applyScheduleToSelectedTasks: () => { },
-            applyPriorityToSelectedTasks: () => { },
-            moveSelectedTasksToProject: () => { },
-            setSelectedTasksSchedule: () => { },
-            deleteSelectedTasks: () => null,
-            toggleSelectedTasksCompletion: () => { },
-            exitTaskSelection: () => { }
-        };
         return {
             app: this.app,
             plugin: this.plugin,
             containerEl,
             pomodoro: this.pomodoro,
-            selection,
+            selection: this.selection,
             renderTaskList: () => this.render(),
             resolveTaskOriginalIndex: (task) => this.resolveIndex(task as DidaTask),
             findTaskRowElement: (task) => this.findTaskBarElement(task),
@@ -1944,6 +2079,51 @@ export class ProjectTimelineModal {
                 this.render();
             }
         };
+    }
+
+    private buildTaskKeyMap(): Map<string, DidaTask> {
+        const map = new Map<string, DidaTask>();
+        for (const task of this.plugin.settings.tasks || []) {
+            if (!task) continue;
+            const key = getDidaTaskTreeKey(task);
+            if (key) map.set(key, task);
+        }
+        return map;
+    }
+
+    private async updateNativeTaskDueDatesBatch(tasks: DidaTask[]): Promise<void> {
+        const taskView = this.plugin.getTaskViewSafely();
+        if (taskView) {
+            await taskView.updateNativeTaskDueDatesBatch(tasks);
+            return;
+        }
+        if (this.plugin.nativeTaskSyncManager?.projectTasks) {
+            const changes = (tasks || [])
+                .filter((task) => !!task?.didaId)
+                .map((task) => ({ task, title: false, schedule: true }));
+            if (changes.length) await this.plugin.nativeTaskSyncManager.projectTasks(changes, false);
+            return;
+        }
+        await updateNativeTaskScheduleLinesBatch(this.plugin, this.app, tasks);
+    }
+
+    /** 时间线任务条点击捕获：多选态或带 Ctrl/Cmd/Shift 时交给选择控制器，普通点击仍打开详情。 */
+    private handleTimelineTaskClickCapture(event: MouseEvent): void {
+        if (!(event.target instanceof Element)) return;
+        const bar = event.target.closest<HTMLElement>(".dida-pt-bar[data-task-key]");
+        if (!bar) return;
+        if (this.contextMenu && event.button === 0) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.closeTaskContextMenu();
+            return;
+        }
+        if (event.target.closest(".dida-pt-bar-handle")) return;
+        const task = this.findLiveTaskByKey(bar.dataset.taskKey || "");
+        if (!task) return;
+        const modifier = event.ctrlKey || event.metaKey || event.shiftKey;
+        if (!this.selection.isTaskSelectionActive() && !modifier) return;
+        this.selection.handleTaskRowSelectionClick(event, task);
     }
 
     private openTaskContextMenu(task: DidaTask, barEl: HTMLElement, event: MouseEvent): void {

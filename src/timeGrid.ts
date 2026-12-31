@@ -150,10 +150,18 @@ export function getTimeGridTaskSegment(
     const from = Math.max(range.start.getTime(), window.start.getTime());
     const to = Math.min(range.due.getTime(), window.end.getTime());
     if (to <= from) return null;
-    return {
-        start: (from - window.start.getTime()) / 60000,
-        end: (to - window.start.getTime()) / 60000
-    };
+    let start = (from - window.start.getTime()) / 60000;
+    let end = (to - window.start.getTime()) / 60000;
+    // 不足最小块（15 分钟）的时间段按最小块高度显示，避免块过矮导致内容无法正常渲染；
+    // 只影响显示区间，任务真实起止时间与标签（getTimeGridTaskRange/Label）保持不变。
+    if (end - start < MIN_TIME_BLOCK_MINUTES) {
+        end = start + MIN_TIME_BLOCK_MINUTES;
+        if (end > 1440) {
+            end = 1440;
+            start = Math.max(0, end - MIN_TIME_BLOCK_MINUTES);
+        }
+    }
+    return { start, end };
 }
 
 /**

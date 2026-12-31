@@ -543,7 +543,13 @@ export class InlineTaskBlockChild extends MarkdownRenderChild {
                 if (targetIndex !== -1) return this.updateTaskPriority(targetIndex, priority);
             },
             onScheduleChange: (index, value: TaskScheduleValue) => this.updateTaskSchedule(index, value),
-            onRequestClose: () => popup.close()
+            onRequestClose: () => popup.close(),
+            onMoreActions: (event) => {
+                const liveTask = this.taskDetailsTask || task;
+                const row = this.findRowElement(liveTask) || popup.getAnchorElement();
+                popup.close();
+                if (liveTask && row) this.openTaskMenu(row, liveTask, event);
+            }
         });
         popup.setFlushHandler(() => panel.flush());
         popup.reposition();

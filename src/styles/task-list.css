@@ -35,6 +35,10 @@
     min-width: 0;
 }
 
+.dida-task-header-controls .dida-sync-btn {
+    margin-left: var(--dida-space-10);
+}
+
 /* 搜索框容器 */
 .dida-search-container {
     display: flex;
@@ -1318,17 +1322,64 @@ color: var(--text-muted);
     margin-right: 0;
 }
 
-/* 任务视图：搜索按钮与“查看已完成任务”按钮同一行，放在按日期筛选标签下方 */
-.dida-task-search-row {
+/* 任务视图：日期筛选标签与“查看已完成任务”按钮合并为一行 */
+.dida-task-filter-row {
     display: flex;
     align-items: center;
-    gap: var(--dida-space-6);
+    gap: var(--dida-space-8);
     width: 100%;
+    min-width: 0;
     margin: 0 0 var(--dida-space-8);
 }
 
-.dida-task-search-row .dida-task-status-toggle {
+.dida-task-filter-row .dida-quick-date-filter-tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+}
+
+.dida-task-filter-row > .dida-task-status-toggle {
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+.dida-task-filter-row > .dida-task-status-toggle:first-child {
     margin-left: 0;
+}
+
+.dida-task-filter-row .dida-task-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--dida-radius-pill);
+    background: var(--background-primary);
+    box-shadow: var(--dida-shadow-sm);
+    color: var(--text-muted);
+    cursor: pointer;
+    scale: 1;
+    transform: none;
+    transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dida-task-filter-row .dida-task-sort-btn:hover {
+    border-color: var(--background-modifier-border-hover);
+    background: var(--background-secondary);
+    color: var(--text-normal);
+    box-shadow: var(--dida-shadow-md);
+    transform: none;
+}
+
+.dida-task-filter-row .dida-task-sort-btn svg {
+    width: 14px;
+    height: 14px;
     flex: 0 0 auto;
 }
 
@@ -1423,6 +1474,129 @@ color: var(--text-muted);
 }
 
 .dida-task-search-clear svg {
+    width: 14px;
+    height: 14px;
+}
+
+/* 任务搜索独立界面：入口在顶栏，进入后替换输入框/筛选区 */
+.dida-task-header button.dida-task-search-btn.is-active svg {
+    color: var(--interactive-accent);
+}
+
+.dida-task-search-view {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin-bottom: var(--dida-space-8);
+}
+
+.dida-task-search-view-header {
+    display: flex;
+    align-items: center;
+    gap: var(--dida-space-6);
+    min-width: 0;
+    padding: var(--dida-space-6) 0 var(--dida-space-8);
+    border-bottom: 1px solid var(--background-modifier-border);
+    margin-bottom: var(--dida-space-8);
+}
+
+.dida-task-search-view-header button.dida-task-search-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--dida-radius-md);
+    background: var(--background-primary);
+    box-shadow: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    scale: 1;
+}
+
+.dida-task-search-view-header button.dida-task-search-back-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+    transform: none;
+}
+
+.dida-task-search-view-header button.dida-task-search-back-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.dida-task-search-view-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dida-task-search-view-icon {
+    position: absolute;
+    left: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    pointer-events: none;
+}
+
+.dida-task-search-view-icon svg {
+    width: 14px;
+    height: 14px;
+}
+
+.dida-task-search-view .dida-task-search-view-input {
+    width: 100%;
+    height: 32px;
+    font-size: 13px;
+    box-sizing: border-box;
+    padding: 0 32px 0 30px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--dida-radius-md);
+    background: var(--background-primary);
+    box-shadow: none;
+}
+
+.dida-task-search-view .dida-task-search-view-input:hover,
+.dida-task-search-view .dida-task-search-view-input:focus {
+    background: var(--background-primary);
+    border-color: var(--interactive-accent);
+    box-shadow: none;
+}
+
+.dida-task-search-view-input-wrap .dida-task-search-view-clear {
+    position: absolute;
+    top: 50%;
+    right: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--dida-radius-round);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    transform: translateY(-50%);
+    cursor: pointer;
+}
+
+.dida-task-search-view-input-wrap .dida-task-search-view-clear:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.dida-task-search-view-input-wrap .dida-task-search-view-clear svg {
     width: 14px;
     height: 14px;
 }
@@ -1977,6 +2151,8 @@ margin-right: auto 把图标组推到最右，现在改由取消按钮承担这�
 选中态行再叠加时用更深的强调色，避免右键目标被普通的灰色盖住。 */
 .dida-task-item.is-task-active {
     background-color: color-mix(in srgb, var(--text-normal) 9%, transparent);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
 }
 
 .dida-task-item.is-task-active:hover {

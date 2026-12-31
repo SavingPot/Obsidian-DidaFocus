@@ -145,6 +145,21 @@ assertEqual(
     "23:00 point-time label shows a single clock time"
 );
 
+// 小于 15 分钟的时间段按最小 15 分钟块显示（仅显示区间扩展，真实标签不变）
+const fiveMinRange = {
+    startDate: new Date(2026, 5, 24, 9, 0).toISOString(),
+    dueDate: new Date(2026, 5, 24, 9, 5).toISOString(),
+    isAllDay: false
+};
+const fiveMinSegment = getTimeGridTaskSegment(fiveMinRange, new Date(2026, 5, 24), 0);
+assertEqual(fiveMinSegment?.start, 9 * 60, "short range block starts at real start");
+assertEqual(fiveMinSegment?.end, 9 * 60 + 15, "short range block balloons to minimum 15 minutes");
+assertEqual(
+    getTimeGridTaskTimeLabel(fiveMinRange, { language: "zh", now: new Date(2026, 5, 24, 12) }),
+    "09:00 - 09:05",
+    "short range label keeps real due time"
+);
+
 const sameClockDifferentDay = {
     startDate: new Date(2026, 5, 23, 14).toISOString(),
     dueDate: new Date(2026, 5, 24, 14).toISOString(),

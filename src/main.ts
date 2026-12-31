@@ -2946,12 +2946,19 @@ export default class DidaFocusPlugin extends Plugin {
             this.lastSyncResult = result;
             if (options.silentNotes !== true && this.localDeletionTracker) this.openPendingDeletionReview();
             const hasColorFetchFailures = (result.colorFetchFailures?.length || 0) > 0;
-            const hasSyncFailure = !!((result.failedDetails?.length || result.failedScopes?.length));
+            const hasProjectColorFailure = (result.colorFetchFailures || []).some(failure => failure.target === "projects");
+            const effectiveScopeFailureCount = (result.failedScopes || [])
+                .filter(scope => !(scope === "projects" && hasProjectColorFailure))
+                .length;
+            const hasSyncFailure = (result.failedDetails?.length || 0) > 0
+                || effectiveScopeFailureCount > 0
+                || (result.failedOperations?.length || 0) > 0;
             if (options.silentNotes !== true && result.outcome !== "success" && (hasSyncFailure || hasColorFetchFailures)) {
                 if (hasColorFetchFailures) this._colorFetchFailureModalShown = true;
                 this.showSyncFailureDetails(result);
-            } else if (hasColorFetchFailures && !this._colorFetchFailureModalShown) {
-                // 自动 / 后台同步没有用户触发界面，颜色接口失败只在本会话第一次弹出，避免反复打扰
+            } else if (hasColorFetchFailures && !hasSyncFailure && !this._colorFetchFailureModalShown) {
+                // 自动 / 后台同步遇到网络波动导致的拉取失败只更新状态栏，不弹完整失败明细；
+                // 只有「纯颜色获取失败」才在本会话第一次弹一次颜色提示，避免反复打扰。
                 this._colorFetchFailureModalShown = true;
                 this.showSyncFailureDetails(result);
             }
@@ -3143,6 +3150,44 @@ export default class DidaFocusPlugin extends Plugin {
             } as any);
         }
         return count;
+    }
+
+    /** 失败明细弹窗的“重试失败项”：队列失败重置后刷写；拉取/颜色/笔记失败则重新跑完整同步。 */
+    async retryFailedSyncFailures(result?: SyncResult): Promise<boolean> {
+        const retriedPending = await this.syncManager.retryFailedOperations();
+        if (retriedPending > 0) this.refreshTaskView();
+        const hasPullOrColorFailures = !!result && (
+            (result.failedScopes?.length || 0) > 0
+            || (result.colorFetchFailures?.length || 0) > 0
+        );
+        const hasAnyFailure = !!result && (
+            hasPullOrColorFailures
+            || (result.failedDetails?.length || 0) > 0
+            || (result.failedOperations?.length || 0) > 0
+        );
+        if (retriedPending > 0 && !hasPullOrColorFailures) {
+            const flushResult = await this.syncManager.flushPendingOperations();
+            this.refreshTaskView();
+            if (flushResult.failures.length > 0) {
+                this.showSyncFailureDetails({
+                    uploaded: flushResult.uploaded,
+                    downloaded: 0,
+                    failed: flushResult.failures.length,
+                    failedDetails: flushResult.failures,
+                    failedScopes: [],
+                    failedOperations: flushResult.failed,
+                    outcome: "partial"
+                } as any);
+            }
+            return true;
+        }
+        if (hasAnyFailure || retriedPending > 0) {
+            // 拉取范围 / 颜色 / 笔记失败没有 outbox 队列项，不能只刷写失败队列；
+            // 重跑完整同步才能重新拉取，并在仍有失败时弹出最新明细。
+            await this.runIntegratedSync({ silentNotes: false, noteSyncSource: "manual" });
+            return true;
+        }
+        return false;
     }
 
     async manualSync() {

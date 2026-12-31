@@ -309,6 +309,46 @@ export class TaskDetailsPanel {
             progressBar.setAttribute("aria-label", plugin.t("taskView.checkItemsProgress", { done, total: items.length }));
         };
 
+        // ---- 顶部工具行（对齐官方详情）：完成勾选 + 日期/时间 + 优先级旗帜 ----
+        const toolbar = container.createDiv("dida-task-detail-toolbar");
+        const completionCheckbox = createTaskCheckbox(currentTask, {
+            cls: "dida-task-detail-complete-checkbox",
+            ariaLabel: plugin.t(currentTask.status === 2 ? "taskView.restoreIncomplete" : "taskView.completeTask"),
+            onChange: async (_checked, cb) => {
+                const index = this.resolveLiveIndex();
+                if (index === -1) {
+                    cb.checked = !cb.checked;
+                    return;
+                }
+                cb.disabled = true;
+                try {
+                    await plugin.toggleTask(index);
+                } catch (e) {
+                    cb.checked = !cb.checked;
+                } finally {
+                    cb.disabled = false;
+                }
+            }
+        });
+        completionCheckbox.checked = currentTask.status === 2;
+        toolbar.appendChild(completionCheckbox);
+        toolbar.createSpan({ cls: "dida-task-detail-toolbar-separator" });
+
+        const dateChip = toolbar.createEl("span", { cls: "dida-task-detail-date dida-clickable-date" });
+        dateChip.setAttribute("aria-label", plugin.t("timeline.setDueDate"));
+        const renderDateChip = () => {
+            renderTaskDetailDateChip(plugin, dateChip, currentTask, currentTask.status);
+        };
+        renderDateChip();
+
+        const priorityBtn = toolbar.createEl("button", { cls: "dida-task-detail-priority-btn" });
+        setIconElement(priorityBtn, "flag");
+        applyDetailPriorityButtonState(plugin, priorityBtn, currentTask.priority || 0);
+        priorityBtn.onclick = (event) => {
+            event.stopPropagation();
+            this.openPriorityMenu(priorityBtn);
+        };
+
         // ---- 标题 ----
         const titleRow = container.createDiv("dida-task-detail-header");
         const titleInput = createDetailField(titleRow, currentTask.title || "", plugin.t("taskView.detailTitlePlaceholder"), true);
@@ -322,7 +362,7 @@ export class TaskDetailsPanel {
             this.contentField = "desc";
             contentValue = currentTask.desc || "";
         }
-        const contentTextarea = createDetailField(contentRow, contentValue, plugin.t("timeline.contentPlaceholder"), false, { minHeight: 32 });
+        const contentTextarea = createDetailField(contentRow, contentValue, plugin.t("timeline.contentPlaceholder"), false, { minHeight: 56 });
         this.contentTextarea = contentTextarea;
         contentTextarea.addEventListener("input", () => this.relayout());
 
@@ -534,7 +574,7 @@ export class TaskDetailsPanel {
             });
         };
 
-        // ---- 底部：清单 / 优先级 / 日期 ----
+        // ---- 底部（对齐官方详情）：左侧清单，右侧关联笔记 + 更多操作 ----
         const footer = container.createDiv("dida-task-detail-footer");
         const projectSpan = footer.createEl("span", { cls: "dida-task-detail-project dida-clickable-project" });
         setTextWithIcon(projectSpan, plugin.getProjectDisplayName(currentTask.projectName || INBOX_PROJECT_NAME), "folder");
@@ -544,24 +584,12 @@ export class TaskDetailsPanel {
             this.openProjectSwitchMenu(projectSpan);
         };
 
-        const priorityBtn = footer.createEl("button", { cls: "dida-task-detail-priority-btn" });
-        setIconElement(priorityBtn, "flag");
-        applyDetailPriorityButtonState(plugin, priorityBtn, currentTask.priority || 0);
-        priorityBtn.onclick = (event) => {
-            event.stopPropagation();
-            this.openPriorityMenu(priorityBtn);
-        };
+        const footerActions = footer.createDiv("dida-task-detail-footer-actions");
+        const linksEl = footerActions.createDiv("dida-task-detail-links");
 
-        const dateChip = footer.createEl("span", { cls: "dida-task-detail-date dida-clickable-date" });
-        dateChip.setAttribute("aria-label", plugin.t("timeline.setDueDate"));
-        const renderDateChip = () => {
-            renderTaskDetailDateChip(plugin, dateChip, currentTask, currentTask.status);
-        };
-        renderDateChip();
-
-        // 手机端：详情右下角「⋯」入口，打开与任务行一致的右键菜单全部功能。
-        if (Platform.isMobile && this.options.onMoreActions) {
-            const moreBtn = footer.createEl("button", { cls: "dida-task-detail-more-btn" });
+        // 详情右下角「⋯」入口：桌面与手机都显示，打开与任务行一致的右键菜单全部功能。
+        if (this.options.onMoreActions) {
+            const moreBtn = footerActions.createEl("button", { cls: "dida-task-detail-more-btn" });
             setIconElement(moreBtn, "more-horizontal");
             moreBtn.setAttribute("aria-label", plugin.t("taskView.moreActions"));
             moreBtn.onclick = (event) => {
@@ -576,7 +604,7 @@ export class TaskDetailsPanel {
             void plugin.findFilesWithDidaId(currentTask.didaId).then(files => {
                 if (files.length === 0) return;
                 const linkText = files.length === 1 ? files[0].basename : plugin.t("taskView.linkedFiles", { count: files.length });
-                const jumpBtn = footer.createEl("button", { cls: "dida-task-jump-btn dida-task-detail-link-btn" });
+                const jumpBtn = linksEl.createEl("button", { cls: "dida-task-jump-btn dida-task-detail-link-btn" });
                 jumpBtn.setAttribute("aria-label", linkText);
                 const linkIcon = jumpBtn.createSpan({ cls: "dida-task-detail-link-icon" });
                 setIconElement(linkIcon, "link");
@@ -585,7 +613,7 @@ export class TaskDetailsPanel {
                     await plugin.jumpToDidaIdInFile(currentTask.didaId!, jumpBtn);
                 };
 
-                const unlinkBtn = footer.createEl("button", {
+                const unlinkBtn = linksEl.createEl("button", {
                     cls: "dida-task-delete-link-btn",
                     attr: { "aria-label": plugin.t("taskView.unlinkMarkdown") }
                 });

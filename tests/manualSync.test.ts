@@ -136,6 +136,68 @@ async function run() {
     assert.ok(statusBarCalls.length > 0);
     assert.ok(noticeMessages.some(message => message.includes("boom")));
 
+    // 失败明细重试：只有队列失败时重置后刷写队列，不触发完整同步。
+    {
+        const retryPlugin = createPlugin();
+        retryPlugin.settings.accessToken = "fake-access-token";
+        let flushCount = 0;
+        let fullSyncCount = 0;
+        retryPlugin.syncManager = {
+            retryFailedOperations: async () => 2,
+            flushPendingOperations: async () => {
+                flushCount++;
+                return { uploaded: 2, failed: [], failures: [] };
+            }
+        } as any;
+        retryPlugin.runIntegratedSync = async () => {
+            fullSyncCount++;
+            return { outcome: "success", uploaded: 0, downloaded: 0, failedScopes: [], failedOperations: [], cleanupPerformed: false };
+        };
+        const retried = await retryPlugin.retryFailedSyncFailures({
+            outcome: "partial",
+            uploaded: 0,
+            downloaded: 0,
+            failedScopes: [],
+            failedOperations: ["upload failed"],
+            failedDetails: [{ operation: "upsert", reason: "upload failed" }],
+            cleanupPerformed: false
+        });
+        assert.equal(retried, true);
+        assert.equal(flushCount, 1);
+        assert.equal(fullSyncCount, 0);
+    }
+
+    // 失败明细重试：拉取范围/颜色等没有 outbox 队列项，必须重新跑完整同步而不是提示无可重试项。
+    {
+        const retryPlugin = createPlugin();
+        retryPlugin.settings.accessToken = "fake-access-token";
+        let flushCount = 0;
+        let fullSyncCount = 0;
+        retryPlugin.syncManager = {
+            retryFailedOperations: async () => 0,
+            flushPendingOperations: async () => {
+                flushCount++;
+                return { uploaded: 0, failed: [], failures: [] };
+            }
+        } as any;
+        retryPlugin.runIntegratedSync = async () => {
+            fullSyncCount++;
+            return { outcome: "success", uploaded: 0, downloaded: 0, failedScopes: [], failedOperations: [], cleanupPerformed: false };
+        };
+        const retried = await retryPlugin.retryFailedSyncFailures({
+            outcome: "partial",
+            uploaded: 0,
+            downloaded: 0,
+            failedScopes: ["inbox: network"],
+            failedOperations: [],
+            colorFetchFailures: [{ target: "tags", endpoint: "/tag", reason: "network" }],
+            cleanupPerformed: false
+        });
+        assert.equal(retried, true);
+        assert.equal(flushCount, 0);
+        assert.equal(fullSyncCount, 1);
+    }
+
     console.log("manual sync tests passed");
 }
 

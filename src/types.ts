@@ -592,7 +592,7 @@ export const DEFAULT_SETTINGS: DidaFocusSettings = {
     taskViewLastMode: null,
     taskViewLastCalendarMode: null,
     taskViewLastDateFilter: null,
-    showTaskViewHeaderLogo: true,
+    showTaskViewHeaderLogo: false,
     defaultCalendarMode: "day",
     defaultShowCompletedInCalendar: false,
     calendarColorMode: "priority",

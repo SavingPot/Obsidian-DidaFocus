@@ -51,7 +51,7 @@ export class UISettingsView extends AbstractSettingsView {
             await this.plugin.saveSettings();
             this.plugin.refreshTaskView();
         }));
-        new Setting(sidebarSection).setName(t("settings.views.showTaskViewHeaderLogo.name")).setDesc(t("settings.views.showTaskViewHeaderLogo.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.showTaskViewHeaderLogo !== false).onChange(async value => {
+        new Setting(sidebarSection).setName(t("settings.views.showTaskViewHeaderLogo.name")).setDesc(t("settings.views.showTaskViewHeaderLogo.desc")).addToggle(toggle => toggle.setValue(this.plugin.settings.showTaskViewHeaderLogo === true).onChange(async value => {
             this.plugin.settings.showTaskViewHeaderLogo = value;
             await this.plugin.saveSettings();
             this.plugin.refreshTaskView();

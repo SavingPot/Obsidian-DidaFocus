@@ -13,11 +13,16 @@ import { getCalendarDateKey } from '../calendarMonth';
 import { CalendarTaskPaint, getCalendarTaskPaint } from '../calendarColor';
 import { isPointTimeGridTask } from '../timeGrid';
 import { TaskDetailsPanel, TaskDetailsPopup } from '../views/TaskDetailsPanel';
+import { TaskContextMenu, TaskContextMenuHost, TaskContextMenuSelection } from '../views/TaskContextMenu';
+import { PomodoroController } from '../views/PomodoroController';
+import { duplicateTaskFromHost } from '../views/taskDuplicate';
+import { openAddTaskModal } from './addTaskModalHost';
 import { TaskStore, TaskStoreDelta, buildTaskSignature } from '../taskStore';
 import { createTaskCheckbox, renderTaskTitleElement } from '../taskPresenter';
 import { KeyedNodeEntry, reconcileKeyedChildren } from '../domReconciler';
 import { getTaskCheckItemsProgress, getTaskParentLabel, getTaskPathLabel, isTaskAllDay } from '../taskViewModel';
 import { updateTaskPriorityFromHost, updateTaskScheduleFromHost } from '../taskHostActions';
+import { captureReorderRects, playReorderRects } from '../reorderAnimation';
 
 export class TimelineViewModal {
     app: App;
@@ -34,6 +39,8 @@ export class TimelineViewModal {
     private taskDetailsPopup: TaskDetailsPopup | null = null;
     private taskDetailsTask: DidaTask | null = null;
     private taskDetailsTab = "task-tab";
+    private contextMenu: TaskContextMenu | null = null;
+    private pomodoro: PomodoroController;
     private timelineShellKey = "";
     private pendingScrollToToday = false;
     private storeUnsubscribe: (() => void) | null = null;
@@ -52,6 +59,15 @@ export class TimelineViewModal {
         this.contentEl = null;
         this.eventCleanupHandlers = [];
         this.handleKeydown = this.handleKeydown.bind(this);
+        const taskView = typeof (plugin as any).getTaskViewSafely === "function"
+            ? plugin.getTaskViewSafely()
+            : null;
+        this.pomodoro = taskView?.pomodoro ?? new PomodoroController({
+            app,
+            plugin,
+            t: (key, params) => plugin.t(key, params),
+            getLanguage: () => plugin.getUiLanguage()
+        });
     }
 
     open() {
@@ -65,6 +81,7 @@ export class TimelineViewModal {
 
     async close() {
         this.unsubscribeTaskStore();
+        this.closeTaskContextMenu();
         if (this.taskDetailsPopup) {
             this.taskDetailsPopup.close();
             this.taskDetailsPopup = null;
@@ -89,6 +106,7 @@ export class TimelineViewModal {
 
     handleKeydown(e: KeyboardEvent) {
         if (e.key === "Escape" || e.key === "Esc") {
+            if (this.contextMenu) return;
             this.close();
         }
     }
@@ -137,15 +155,23 @@ export class TimelineViewModal {
         const container = this.contentEl;
         const shellKey = this.getTimelineShellKey();
         let agendaList = container.querySelector<HTMLElement>(".dida-agenda-list");
+        let reorderSnapshot = null;
         if (this.timelineShellKey !== shellKey || !agendaList) {
             container.empty();
             const timelineContainer = container.createDiv("dida-timeline-container dida-agenda-container");
             agendaList = timelineContainer.createDiv("dida-agenda-list");
             this.renderFloatingActionButton(container);
             this.timelineShellKey = shellKey;
+        } else {
+            reorderSnapshot = captureReorderRects(container, ".dida-agenda-row", ["data-task-key"]);
         }
         this.renderAgendaList(agendaList);
+        playReorderRects(container, reorderSnapshot);
         this.syncTimelineDetailsAfterRender();
+        this.syncTaskActiveHighlight();
+        if (this.contextMenu && !this.findTimelineRowElement(this.contextMenu.getTask())) {
+            this.closeTaskContextMenu();
+        }
         if (this.pendingScrollToToday) {
             this.pendingScrollToToday = false;
             this.scrollToAgendaToday("auto");
@@ -178,6 +204,23 @@ export class TimelineViewModal {
             return;
         }
         popup.reposition();
+    }
+
+    /** 详情浮层指向的任务行加深卡片底色并描边。 */
+    private syncTaskActiveHighlight(): void {
+        if (!this.contentEl) return;
+        const detailsTask = this.taskDetailsTask;
+        const menuTask = this.contextMenu?.getTask() || null;
+        const matches = (el: HTMLElement, task: DidaTask | null): boolean => {
+            if (!task) return false;
+            const key = getDidaTaskTreeKey(task);
+            if (key && el.getAttribute("data-task-key") === key) return true;
+            const id = task.id || "";
+            return !!id && el.getAttribute("data-task-id") === id;
+        };
+        this.contentEl.querySelectorAll<HTMLElement>(".dida-agenda-row").forEach((el) => {
+            el.classList.toggle("is-task-active", matches(el, detailsTask) || matches(el, menuTask));
+        });
     }
 
     getTasksForDate(date: Date): DidaTask[] {
@@ -741,10 +784,94 @@ export class TimelineViewModal {
             onLayout: () => popup.reposition(),
             onPriorityChange: (target, priority) => this.setTimelineTaskPriority(target, priority),
             onScheduleChange: (index, value) => this.updateTimelineTaskSchedule(index, value),
-            onRequestClose: () => popup.close()
+            onRequestClose: () => popup.close(),
+            onMoreActions: (event) => {
+                const liveTask = this.taskDetailsTask || task;
+                const row = this.findTimelineRowElement(liveTask) || item;
+                popup.close();
+                if (liveTask && row) this.openTaskContextMenu(liveTask, row, event);
+            }
         });
         popup.setFlushHandler(() => panel.flush());
         popup.reposition();
+    }
+
+    private openTaskContextMenu(task: DidaTask, item: HTMLElement, event: MouseEvent): void {
+        this.closeTaskContextMenu();
+        const menu = new TaskContextMenu(this.getMenuHost(), task, item, () => {
+            if (this.contextMenu === menu) this.contextMenu = null;
+            this.syncTaskActiveHighlight();
+        });
+        this.contextMenu = menu;
+        this.syncTaskActiveHighlight();
+        try {
+            menu.openAt(event);
+        } catch (error) {
+            this.closeTaskContextMenu();
+            throw error;
+        }
+    }
+
+    private closeTaskContextMenu(): void {
+        const menu = this.contextMenu;
+        this.contextMenu = null;
+        menu?.close();
+        this.syncTaskActiveHighlight();
+    }
+
+    private getMenuHost(): TaskContextMenuHost {
+        const containerEl = this.contentEl || this.windowElement || document.body;
+        const selection: TaskContextMenuSelection = {
+            isTaskSelectionActive: () => false,
+            getSelectedTasksInRowOrder: () => [],
+            applyScheduleToSelectedTasks: () => { },
+            applyPriorityToSelectedTasks: () => { },
+            moveSelectedTasksToProject: () => { },
+            setSelectedTasksSchedule: () => { },
+            deleteSelectedTasks: () => null,
+            toggleSelectedTasksCompletion: () => { },
+            exitTaskSelection: () => { }
+        };
+        return {
+            app: this.app,
+            plugin: this.plugin,
+            containerEl,
+            pomodoro: this.pomodoro,
+            selection,
+            renderTaskList: () => this.renderTimelineView(),
+            resolveTaskOriginalIndex: (task) => this.findTimelineTaskIndex(task as DidaTask),
+            findTaskRowElement: (task) => this.findTimelineRowElement(task),
+            updateTaskSchedule: (index, value) => this.updateTimelineTaskSchedule(index, value),
+            setTaskPriority: (index, priority) => this.updateTimelineTaskPriority(index, priority),
+            showAddTaskModal: (projectName, projectId, target, defaultDate, options) => {
+                openAddTaskModal({
+                    app: this.app,
+                    plugin: this.plugin,
+                    containerEl,
+                    t: (key, params) => this.plugin.t(key, params),
+                    refresh: () => this.renderTimelineView(),
+                    projectName,
+                    projectId,
+                    target,
+                    defaultDate: defaultDate ?? null,
+                    heading: options?.heading,
+                    onCreated: options?.onCreated
+                });
+            },
+            duplicateTaskFromMenu: (index) => duplicateTaskFromHost(this.plugin, index, () => this.renderTimelineView()),
+            deleteTask: async (index) => {
+                await this.plugin.deleteTask(index);
+                this.renderTimelineView();
+            }
+        };
+    }
+
+    private async updateTimelineTaskPriority(index: number, priority: number): Promise<void> {
+        const task = this.plugin.settings.tasks?.[index];
+        if (!task) return;
+        const pending = updateTaskPriorityFromHost(this.plugin, index, priority);
+        this.renderTimelineView();
+        await pending;
     }
 
     toggleTimelineTaskDetails(item: HTMLElement, task: DidaTask, tab: string = "task-tab") {
@@ -764,12 +891,14 @@ export class TimelineViewModal {
                     this.taskDetailsTask = null;
                     this.taskDetailsTab = "task-tab";
                 }
+                this.syncTaskActiveHighlight();
             }
         });
         this.taskDetailsPopup = popup;
         this.taskDetailsTask = currentTask;
         this.taskDetailsTab = tab;
         this.mountTimelineTaskDetails(popup, item, currentTask, tab);
+        this.syncTaskActiveHighlight();
     }
 
     private async setTimelineTaskPriority(task: DidaTask, priority: number) {

@@ -10,6 +10,7 @@ import {
     getTimeGridTaskRangeLabel,
     gridStartMinutes,
     isPointTimeGridTask,
+    MIN_TIME_BLOCK_MINUTES,
     snapMinutes,
     TIME_GRID_STEP_MINUTES
 } from "../timeGrid";
@@ -188,11 +189,20 @@ export class TimeBlockGestureController {
         windowStart: number,
         segment: { start: number; end: number }
     ) {
-        // 单点时间块顶边对齐时刻线，没有真实起止端可拖动缩放；给把手会把它改成区间。
-        if (isPointTimeGridTask(task)) return;
-        // 多天任务：只在第一段给上把手、最后一段给下把手，中间日期不提供缩放。
-        const topHandle = segment.start > 0 ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-top") : null;
-        const bottomHandle = segment.end < 1440 ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-bottom") : null;
+        const pointSource = isPointTimeGridTask(task);
+        const pointTimeOffset = pointSource ? segment.end : 0;
+        // 单点时间块顶边对齐时刻线、本身没有真实起止端；同样给上下拖拽条，
+        // 拖拽后按新的起止时刻渲染为时间段任务（上把手向上延展开始，下把手向下延展结束）。
+        const topHandle = pointSource
+            ? (pointTimeOffset >= MIN_TIME_BLOCK_MINUTES
+                ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-top")
+                : null)
+            : (segment.start > 0 ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-top") : null);
+        const bottomHandle = pointSource
+            ? (pointTimeOffset + MIN_TIME_BLOCK_MINUTES <= 1440
+                ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-bottom")
+                : null)
+            : (segment.end < 1440 ? block.createDiv("dida-time-block-resize-handle dida-time-block-resize-bottom") : null);
         let resizing = false;
         let activeHandle: "top" | "bottom" | null = null;
         let startY = 0;
@@ -201,18 +211,58 @@ export class TimeBlockGestureController {
         let startScrollTop = 0;
         let lastClientY: number | null = null;
         let scrollListener: (() => void) | null = null;
+        const initialPointClass = block.classList.contains("is-point-time");
+        const initialTopStyle = block.style.top;
+        const initialHeightStyle = block.style.height;
+        const initialTimeLabelText = timeLabel ? timeLabel.textContent || "" : "";
+        let pointPreviewRange: { startOffset: number; endOffset: number } | null = null;
+        let pointPreviewActive = false;
+        let rangePointPreviewOffset: number | null = null;
+        const isShortRangeTask = !pointSource && (segment.end - segment.start) < 30;
         const scrollHost = (this.containerEl.children[1]) as HTMLElement | null;
         const resizeGrid = block.closest(".dida-time-block-time-grid") as HTMLElement | null;
         const labelOptions = this.getRelativeDayLabelOptions();
 
         const getScrollDelta = () => (scrollHost ? scrollHost.scrollTop - startScrollTop : 0);
+        const getPointPreviewDates = (range: { startOffset: number; endOffset: number }) => ({
+            start: new Date(windowStart + range.startOffset * 60000),
+            due: new Date(windowStart + range.endOffset * 60000)
+        });
+        const clockMinutesFromOffset = (offset: number, startHour: number) => {
+            let minutes = snapMinutes(offset + startHour * 60);
+            if (minutes >= 1440) minutes -= 1440;
+            if (minutes < 0) minutes = 0;
+            return minutes;
+        };
 
         const updateTimeLabel = (): { startMin: number; endMin: number; hideStart: boolean; hideEnd: boolean } | null => {
             const parentHeight = block.parentElement ? block.parentElement.offsetHeight : 0;
             if (!parentHeight) return null;
+            const startHour = this.plugin.settings.timeBlockStartHour || 0;
+            if (pointSource) {
+                if (!pointPreviewRange) {
+                    const clock = clockMinutesFromOffset(pointTimeOffset, startHour);
+                    if (timeLabel) timeLabel.textContent = this.formatClockMinutes(clock);
+                    return { startMin: clock, endMin: clock, hideStart: false, hideEnd: true };
+                }
+                const previewRange = getPointPreviewDates(pointPreviewRange);
+                if (timeLabel) timeLabel.textContent = getTimeGridTaskRangeLabel(previewRange, labelOptions);
+                const windowEnd = windowStart + 1440 * 60000;
+                return {
+                    startMin: clockMinutesFromOffset(pointPreviewRange.startOffset, startHour),
+                    endMin: clockMinutesFromOffset(pointPreviewRange.endOffset, startHour),
+                    hideStart: previewRange.start.getTime() < windowStart || previewRange.start.getTime() > windowEnd,
+                    hideEnd: previewRange.due.getTime() < windowStart || previewRange.due.getTime() > windowEnd
+                };
+            }
+            if (rangePointPreviewOffset !== null) {
+                const pointDate = new Date(windowStart + rangePointPreviewOffset * 60000);
+                if (timeLabel) timeLabel.textContent = getTimeGridTaskRangeLabel({ start: pointDate, due: pointDate }, labelOptions);
+                const clock = clockMinutesFromOffset(rangePointPreviewOffset, startHour);
+                return { startMin: clock, endMin: clock, hideStart: false, hideEnd: true };
+            }
             const startPct = block.offsetTop / parentHeight * 100;
             const endPct = (startPct + block.offsetHeight / parentHeight * 100) / 100 * 24 * 60;
-            const startHour = this.plugin.settings.timeBlockStartHour || 0;
             let startMin = snapMinutes(startPct / 100 * 24 * 60 + 60 * startHour);
             let endMin = snapMinutes(endPct + 60 * startHour);
             if (startMin >= 1440) startMin -= 1440;
@@ -244,10 +294,39 @@ export class TimeBlockGestureController {
             const range = updateTimeLabel();
             if (!range) return;
             const blockRect = block.getBoundingClientRect();
-            this.updateTimeDropGuides(resizeGrid, blockRect.top, blockRect.bottom, range.startMin, range.endMin, {
+            const pointOnly = (pointSource && !pointPreviewRange) || (!pointSource && rangePointPreviewOffset !== null);
+            this.updateTimeDropGuides(resizeGrid, blockRect.top, pointOnly ? blockRect.top : blockRect.bottom, range.startMin, range.endMin, {
                 hideStart: range.hideStart,
                 hideEnd: range.hideEnd
             });
+        };
+
+        const showRangePointPreview = (handle: "top" | "bottom") => {
+            const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
+            const currentTask = idx !== -1 ? this.plugin.settings.tasks[idx] : task;
+            const currentRange = getTimeGridTaskRange(currentTask);
+            const pointDate = currentRange ? (handle === "bottom" ? currentRange.start : currentRange.due) : null;
+            const parentHeight = block.parentElement ? block.parentElement.offsetHeight : 0;
+            let offset = 0;
+            if (pointDate) {
+                offset = (pointDate.getTime() - windowStart) / 60000;
+            } else if (parentHeight) {
+                offset = handle === "bottom"
+                    ? (block.offsetTop / parentHeight) * 1440
+                    : ((block.offsetTop + block.offsetHeight) / parentHeight) * 1440;
+            }
+            rangePointPreviewOffset = clampMinutes(offset, 0, 1440);
+            block.classList.add("is-point-time");
+            if (isShortRangeTask) block.classList.remove("dida-time-block-short");
+            block.style.top = `${(rangePointPreviewOffset / 1440) * 100}%`;
+            block.style.height = "";
+        };
+
+        const clearRangePointPreview = () => {
+            if (rangePointPreviewOffset === null) return;
+            rangePointPreviewOffset = null;
+            block.classList.remove("is-point-time");
+            if (isShortRangeTask) block.classList.add("dida-time-block-short");
         };
 
         const stopResize = () => {
@@ -255,16 +334,32 @@ export class TimeBlockGestureController {
             activeHandle = null;
             lastClientY = null;
             block.removeClass("is-time-block-resizing");
+            this.containerEl.removeClass("is-time-block-drag-active");
             if (scrollHost && scrollListener) {
                 scrollHost.removeEventListener("scroll", scrollListener);
                 scrollListener = null;
             }
+            if (pointSource && pointPreviewActive) {
+                if (initialPointClass) block.classList.add("is-point-time");
+                block.style.top = initialTopStyle;
+                block.style.height = initialHeightStyle;
+                if (timeLabel) timeLabel.textContent = initialTimeLabelText;
+                pointPreviewActive = false;
+            }
+            if (rangePointPreviewOffset !== null) {
+                clearRangePointPreview();
+                block.style.top = initialTopStyle;
+                block.style.height = initialHeightStyle;
+                if (timeLabel) timeLabel.textContent = initialTimeLabelText;
+            }
+            pointPreviewRange = null;
             this.hideTimeDropGuides();
         };
 
         const startResize = (clientY: number, handle: "top" | "bottom") => {
             resizing = true;
             activeHandle = handle;
+            this.containerEl.addClass("is-time-block-drag-active");
             // 块的 height 带 0.2s 过渡（styles.css 的 .dida-time-block-task）：
             // 缩放中每次改高度都会滞后/回弹，下把手不跟手；拖上把手时 top 立即变、
             // height 过渡中，底边反复跳动。缩放期间禁用过渡，由 CSS 类控制。
@@ -280,6 +375,12 @@ export class TimeBlockGestureController {
                 };
                 scrollHost.addEventListener("scroll", scrollListener, { passive: true });
             }
+            if (pointSource) {
+                pointPreviewRange = null;
+                pointPreviewActive = false;
+                return;
+            }
+            if (rangePointPreviewOffset !== null) clearRangePointPreview();
             const parentHeight = block.parentElement ? block.parentElement.offsetHeight : 0;
             if (parentHeight) {
                 const stepHeight = parentHeight / (1440 / TIME_GRID_STEP_MINUTES);
@@ -299,19 +400,75 @@ export class TimeBlockGestureController {
         const applyResize = (clientY: number) => {
             const parentHeight = block.parentElement ? block.parentElement.offsetHeight : 0;
             if (!parentHeight) return;
+            if (pointSource) {
+                const parent = block.parentElement;
+                if (!parent) return;
+                const parentRect = parent.getBoundingClientRect();
+                if (parentRect.height <= 0) return;
+                const pointerOffset = snapMinutes(((clientY - parentRect.top) / parentRect.height) * 1440);
+                let candidateRange: { startOffset: number; endOffset: number } | null = null;
+                if (activeHandle === "top") {
+                    const maxStart = pointTimeOffset - MIN_TIME_BLOCK_MINUTES;
+                    if (maxStart < 0) return;
+                    const startOffset = clampMinutes(pointerOffset, 0, maxStart);
+                    if (startOffset < pointTimeOffset) candidateRange = { startOffset, endOffset: pointTimeOffset };
+                } else if (activeHandle === "bottom") {
+                    const earliestEnd = pointTimeOffset + MIN_TIME_BLOCK_MINUTES;
+                    if (earliestEnd > 1440) return;
+                    const endOffset = clampMinutes(pointerOffset, earliestEnd, 1440);
+                    if (endOffset > pointTimeOffset) candidateRange = { startOffset: pointTimeOffset, endOffset };
+                } else {
+                    return;
+                }
+                // 15 分钟及以内仍按时间点任务处理；只有拖出更大范围才切到时间段预览。
+                if (!candidateRange || candidateRange.endOffset - candidateRange.startOffset <= MIN_TIME_BLOCK_MINUTES) {
+                    pointPreviewRange = null;
+                    if (pointPreviewActive) {
+                        pointPreviewActive = false;
+                        if (initialPointClass) block.classList.add("is-point-time");
+                        block.style.top = initialTopStyle;
+                        block.style.height = initialHeightStyle;
+                        if (timeLabel) timeLabel.textContent = initialTimeLabelText;
+                    }
+                    updateResizeGuides();
+                    return;
+                }
+                pointPreviewRange = candidateRange;
+                if (!pointPreviewActive) {
+                    pointPreviewActive = true;
+                    block.classList.remove("is-point-time");
+                }
+                block.setCssStyles({
+                    top: `${(pointPreviewRange.startOffset / 1440) * 100}%`,
+                    height: `${((pointPreviewRange.endOffset - pointPreviewRange.startOffset) / 1440) * 100}%`
+                });
+                updateResizeGuides();
+                return;
+            }
             const diff = clientY - startY + getScrollDelta();
             const stepHeight = parentHeight / (1440 / TIME_GRID_STEP_MINUTES);
             if (activeHandle === "top") {
                 const fixedBottom = startTop + startHeight;
                 const newTop = clampMinutes(Math.round((startTop + diff) / stepHeight) * stepHeight, 0, fixedBottom - stepHeight);
-                const topPct = newTop / parentHeight * 100;
-                block.setCssStyles({ top: topPct + "%" });
                 const newHeight = fixedBottom - newTop;
+                if (newHeight <= stepHeight + 0.01) {
+                    showRangePointPreview("top");
+                    updateResizeGuides();
+                    return;
+                }
+                if (rangePointPreviewOffset !== null) clearRangePointPreview();
+                block.setCssStyles({ top: (newTop / parentHeight) * 100 + "%" });
                 block.setCssStyles({ height: (newHeight / parentHeight) * 100 + "%" });
                 updateResizeGuides();
             } else if (activeHandle === "bottom") {
                 const bottom = clampMinutes(Math.round((startTop + startHeight + diff) / stepHeight) * stepHeight, startTop + stepHeight, parentHeight);
                 const newHeight = bottom - startTop;
+                if (newHeight <= stepHeight + 0.01) {
+                    showRangePointPreview("bottom");
+                    updateResizeGuides();
+                    return;
+                }
+                if (rangePointPreviewOffset !== null) clearRangePointPreview();
                 block.setCssStyles({ height: (newHeight / parentHeight) * 100 + "%" });
                 updateResizeGuides();
             }
@@ -320,11 +477,29 @@ export class TimeBlockGestureController {
         const finishResize = async () => {
             if (!resizing) return;
             const handle = activeHandle;
-            stopResize();
+            const pointPreview = pointSource ? pointPreviewRange : null;
+            const collapsedPreview = !pointSource && rangePointPreviewOffset !== null;
             const parentHeight = block.parentElement ? block.parentElement.offsetHeight : 0;
+            const newStartOffset = parentHeight ? snapMinutes((block.offsetTop / parentHeight) * 1440) : 0;
+            const newEndOffset = parentHeight ? snapMinutes(((block.offsetTop + block.offsetHeight) / parentHeight) * 1440) : 0;
+            stopResize();
+            if (pointSource) {
+                if (!pointPreview) return;
+                const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
+                if (idx === -1) return;
+                const current = this.plugin.settings.tasks[idx];
+                const nextRange = getPointPreviewDates(pointPreview);
+                current.startDate = nextRange.start.toISOString();
+                current.dueDate = nextRange.due.toISOString();
+                current.updatedAt = new Date().toISOString();
+                this.renderTaskList();
+                await this.plugin.saveSettings();
+                if (this.plugin.settings.accessToken && task.didaId) {
+                    try { await this.plugin.updateTaskInDidaList(current); } catch (e) { }
+                }
+                return;
+            }
             if (parentHeight && handle) {
-                const newStartOffset = snapMinutes((block.offsetTop / parentHeight) * 1440);
-                const newEndOffset = snapMinutes(((block.offsetTop + block.offsetHeight) / parentHeight) * 1440);
                 const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
                 if (idx !== -1) {
                     // 基准取当前 settings 而不是渲染时的 rangeStart/rangeEnd 快照：上一次手势
@@ -334,11 +509,26 @@ export class TimeBlockGestureController {
                     const current = this.plugin.settings.tasks[idx];
                     const currentRange = getTimeGridTaskRange(current);
                     if (!currentRange) return;
-                    const next = computeTimeGridResizeDates(currentRange, handle, windowStart, newStartOffset, newEndOffset);
-                    current.startDate = next.start.toISOString();
-                    current.dueDate = next.due.toISOString();
+                    if (collapsedPreview) {
+                        // 拖拽中已按时间点预览：落定为时间点任务，时间取未移动的那一端
+                        // （拖下把手收起结束 → 点落在开始；拖上把手收起开始 → 点落在结束）。
+                        const pointTime = handle === "bottom" ? currentRange.start : currentRange.due;
+                        current.startDate = null as any;
+                        current.dueDate = pointTime.toISOString();
+                    } else {
+                        const next = computeTimeGridResizeDates(currentRange, handle, windowStart, newStartOffset, newEndOffset);
+                        const durationMinutes = Math.round((next.due.getTime() - next.start.getTime()) / 60000);
+                        if (durationMinutes <= MIN_TIME_BLOCK_MINUTES) {
+                            const pointTime = handle === "bottom" ? next.start : next.due;
+                            current.startDate = null as any;
+                            current.dueDate = pointTime.toISOString();
+                        } else {
+                            current.startDate = next.start.toISOString();
+                            current.dueDate = next.due.toISOString();
+                        }
+                    }
                     current.updatedAt = new Date().toISOString();
-                    // 重建列表会重置滚动位置：保持视角停留在缩放前的位置；先刷新界面，不等本地保存与远端同步
+                    // 重建列表会重置滚动位置：保持视角停留在拖动前的位置；先刷新界面，不等本地保存与远端同步
                     this.renderTaskList();
                     await this.plugin.saveSettings();
                     if (this.plugin.settings.accessToken && task.didaId) {
@@ -364,7 +554,7 @@ export class TimeBlockGestureController {
                 },
                 cancel: stopResize,
                 longPressMs: 0,
-                threshold: 0
+                threshold: pointSource ? 4 : 0
             });
         };
 

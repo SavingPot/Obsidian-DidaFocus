@@ -17,6 +17,7 @@ import { PomodoroController } from './PomodoroController';
 import { NoteSyncPanel } from './NoteSyncPanel';
 import { TimeBlockGestureController } from './TimeBlockGestureController';
 import { CALENDAR_TASK_SELECTABLE_SELECTOR, TaskSelectionController } from './TaskSelectionController';
+import { createSelectionMarquee, SelectionMarqueeController } from '../selectionMarquee';
 import { getCalendarCompletedFetchDecision, hasCalendarCompletedCacheForRange } from '../calendarCompletedFetch';
 import { buildCalendarMonthGrid, CalendarMode, dedupeCalendarTasks, getCalendarDateKey, getCalendarMonthRange, getCalendarTaskDates, getCalendarWeekRange, getCalendarYearRange, groupTasksByCalendarDate } from '../calendarMonth';
 import { resolveTaskIndex } from '../taskIndex';
@@ -36,6 +37,7 @@ import { compareProjectGroups, debounce, setIconElement, setTextWithIcon, showTo
 import { acquireViewportSync } from '../viewport';
 import { layerManagerFor } from '../layerManager';
 import { TaskStore, TaskStoreDelta, buildTaskSignature } from '../taskStore';
+import { captureReorderRects, playReorderRects } from '../reorderAnimation';
 import { applyTaskPriorityClass, clearElement, renderTaskCheckItemsProgress, renderTaskTagChips as renderSharedTaskTagChips, renderTaskTitleContent as renderSharedTaskTitleContent } from '../taskCardRenderer';
 import { formatTaskCalendarDateLabel as formatSharedTaskCalendarDateLabel, formatTaskRowScheduleLabel as formatSharedTaskRowScheduleLabel, getTaskCheckItemsProgress, getTaskChildSummary, getTaskDateSpan as getSharedTaskDateSpan, getTaskParentLabel as getSharedTaskParentLabel, getTaskPathLabel as getSharedTaskPathLabel, getTaskRowDateState as getSharedTaskRowDateState, getTaskRowTimeLabel, isTaskAllDay } from '../taskViewModel';
 import { KeyedNodeEntry, reconcileKeyedChildren } from '../domReconciler';
@@ -90,7 +92,7 @@ export class TaskViewSurface extends Component {
     private viewportSyncRelease: (() => void) | null = null;
     searchQuery: string;
     /** 搜索框是否展开；存在搜索词时默认保持展开。 */
-    private taskSearchExpanded = false;
+    private taskSearchOpen = false;
     taskStatusFilter: "active" | "completed";
     completedDateFilter: "last7" | "last30" | "last90";
     isComposing: boolean;
@@ -152,7 +154,7 @@ export class TaskViewSurface extends Component {
     composerTagMenu: TaskTagMenu | null = null;
     /** 日历「显示方式」浮层（body 级）：打开时参与 layerManager 层栈，视图重建/关闭时清理。 */
     private calendarColorModeControl: CalendarColorModeControl;
-    private calendarMarqueeCancel: (() => void) | null = null;
+    private calendarMarquee: SelectionMarqueeController;
     /** 时间网格重叠任务聚合卡片的展开面板（body 级）：视图重建 / 关闭时清理。 */
     private timeBlockOverflowPopover: TimeBlockOverflowPopover | null = null;
     noteSyncPanel: NoteSyncPanel;
@@ -218,7 +220,18 @@ export class TaskViewSurface extends Component {
             applyTaskScheduleValue: (task, value) => view.applyTaskScheduleValue(task, value),
             updateNativeTaskDueDatesBatch: (tasks) => view.updateNativeTaskDueDatesBatch(tasks),
             setTaskPriority: (index, priority) => view.setTaskPriority(index, priority),
-            closeTaskContextMenu: () => view.closeTaskContextMenu()
+            closeTaskContextMenu: () => view.closeTaskContextMenu(),
+            getSelectionItemSelector: () => `.dida-task-item[data-task-key], .dida-quadrant-task[data-task-key], ${CALENDAR_TASK_SELECTABLE_SELECTOR}`
+        });
+        this.calendarMarquee = createSelectionMarquee({
+            getDoc: () => this.containerEl.ownerDocument || document,
+            getActiveTarget: () => this.containerEl,
+            getItemsRoot: () => this.containerEl.children[1] as HTMLElement | null,
+            itemSelector: CALENDAR_TASK_SELECTABLE_SELECTOR,
+            surfaceSelector: ".dida-calendar-month-grid, .dida-week-time-all-day, .dida-week-time-body, .dida-time-block-container",
+            canStart: () => !Platform.isMobile && this.viewMode === "timeblock",
+            getValidKeys: () => new Set(this.buildTaskKeyMap().keys()),
+            onSelect: (keys) => this.selection.selectTaskKeys(keys, { additive: true })
         });
         this.gestures = new TimeBlockGestureController({
             plugin,
@@ -308,7 +321,7 @@ export class TaskViewSurface extends Component {
         if (this.viewMode === "note") return;
         if (!this.scrollHost) return;
         if (this.viewMode === "task" && !this.taskListBodyEl) return;
-        if (this.viewMode === "timeblock" && !this.calendarViewEl) return;
+        if (this.viewMode === "timeblock" && !(this.taskSearchOpen ? this.taskListBodyEl : this.calendarViewEl)) return;
         this.isApplyingTaskStoreDelta = true;
         try {
             this.renderTaskListContent();
@@ -581,7 +594,7 @@ export class TaskViewSurface extends Component {
         const handleVisibilityChange = () => this.pomodoro.handleVisibilityChange();
         document.addEventListener("visibilitychange", handleVisibilityChange);
         this.eventCleanupHandlers.push(() => document.removeEventListener("visibilitychange", handleVisibilityChange));
-        const handleCalendarMouseDown = (event: MouseEvent) => this.handleCalendarMarqueeMouseDown(event);
+        const handleCalendarMouseDown = (event: MouseEvent) => this.calendarMarquee.handleMouseDown(event);
         const handleCalendarClick = (event: MouseEvent) => this.handleCalendarTaskClickCapture(event);
         container.addEventListener("mousedown", handleCalendarMouseDown, true);
         container.addEventListener("click", handleCalendarClick, true);
@@ -603,7 +616,7 @@ export class TaskViewSurface extends Component {
         this.closeTaskDetailsPopup();
         this.closeTaskContextMenu();
         this.closeCalendarColorPanel();
-        this.cancelCalendarMarquee();
+        this.calendarMarquee.cancel();
         this.closeComposerMenu();
         this.closeComposerTagMenu();
         this.pomodoro.dispose();
@@ -869,14 +882,13 @@ export class TaskViewSurface extends Component {
         });
     }
 
-    renderTaskSearchBar(container: HTMLElement) {
-        const searchRow = container.createDiv("dida-task-search-row");
-
-        const statusBtn = searchRow.createEl("button", {
+    private createTaskStatusToggleButton(parent: HTMLElement): HTMLButtonElement {
+        const statusBtn = parent.createEl("button", {
             cls: this.taskStatusFilter === "completed" ? "dida-task-status-toggle is-completed" : "dida-task-status-toggle"
         });
         statusBtn.type = "button";
         statusBtn.setAttribute("aria-label", this.taskStatusFilter === "completed" ? this.t("taskView.toggleToActive") : this.t("taskView.toggleToCompleted"));
+        setTooltip(statusBtn, this.taskStatusFilter === "completed" ? this.t("taskView.toggleToActive") : this.t("taskView.toggleToCompleted"));
         setIconElement(statusBtn, this.taskStatusFilter === "completed" ? "check-check" : "circle");
         statusBtn.onclick = () => {
             const nextStatus = this.taskStatusFilter === "completed" ? "active" : "completed";
@@ -902,63 +914,98 @@ export class TaskViewSurface extends Component {
             }
             this.renderTaskList();
         };
+        return statusBtn;
+    }
 
-        const searchOpen = this.taskSearchExpanded || !!this.searchQuery.trim();
-        if (searchOpen) this.taskSearchExpanded = true;
+    renderTaskSearchBar(container: HTMLElement) {
+        this.createTaskStatusToggleButton(container);
+    }
 
-        const searchToggleBtn = searchRow.createEl("button", {
-            cls: searchOpen ? "dida-task-search-toggle is-active" : "dida-task-search-toggle"
-        });
-        searchToggleBtn.type = "button";
-        const searchLabel = this.taskStatusFilter === "completed" ? this.t("taskView.searchCompleted") : this.t("taskView.searchTasks");
-        searchToggleBtn.setAttribute("aria-label", searchLabel);
-        searchToggleBtn.setAttribute("aria-pressed", searchOpen ? "true" : "false");
-        setTooltip(searchToggleBtn, searchLabel);
-        setIconElement(searchToggleBtn, "search");
+    private openTaskSearch(): void {
+        if (this.viewMode !== "task" && this.viewMode !== "timeblock") return;
+        if (this.taskSearchOpen) return;
+        this.taskSearchOpen = true;
+        this.searchQuery = "";
+        this.debouncedSearch("");
+        this.renderTaskList();
+    }
 
-        const searchField = searchRow.createDiv(searchOpen ? "dida-task-search-field" : "dida-task-search-field is-collapsed");
-        const searchInput = searchField.createEl("input", {
+    private closeTaskSearch(): void {
+        if (!this.taskSearchOpen) return;
+        this.taskSearchOpen = false;
+        this.searchQuery = "";
+        this.debouncedSearch("");
+        this.renderTaskList();
+    }
+
+    private renderTaskSearchView(container: HTMLElement): void {
+        const view = container.createDiv("dida-task-search-view");
+        const header = view.createDiv("dida-task-search-view-header");
+
+        const backBtn = header.createEl("button", { cls: "dida-timeline-btn dida-task-search-back-btn" });
+        backBtn.type = "button";
+        setIconElement(backBtn, "arrow-left");
+        const backLabel = this.t("taskView.searchBack");
+        backBtn.setAttribute("aria-label", backLabel);
+        setTooltip(backBtn, backLabel);
+        backBtn.onclick = () => this.closeTaskSearch();
+
+        const inputWrap = header.createDiv("dida-task-search-view-input-wrap");
+        const inputIcon = inputWrap.createSpan({ cls: "dida-task-search-view-icon" });
+        setIconElement(inputIcon, "search");
+        const placeholder = this.t("taskView.searchTasks");
+        const input = inputWrap.createEl("input", {
             type: "text",
-            cls: "dida-task-search-input",
-            placeholder: this.taskStatusFilter === "completed" ? this.t("taskView.searchCompleted") : this.t("taskView.searchTasks")
+            cls: "dida-task-search-view-input",
+            placeholder
         });
-        searchInput.value = this.searchQuery;
-        searchInput.addEventListener("compositionstart", () => { this.isComposing = true; });
-        searchInput.addEventListener("compositionend", (e: any) => {
+        input.value = this.searchQuery;
+
+        const clearBtn = inputWrap.createEl("button", { cls: "dida-task-search-view-clear" });
+        clearBtn.type = "button";
+        setIconElement(clearBtn, "x");
+        clearBtn.setAttribute("aria-label", this.t("taskView.clearFilters"));
+        setTooltip(clearBtn, this.t("taskView.clearFilters"));
+        const updateClear = () => {
+            clearBtn.style.display = input.value.length > 0 ? "inline-flex" : "none";
+        };
+        updateClear();
+
+        input.addEventListener("compositionstart", () => {
+            this.isComposing = true;
+        });
+        input.addEventListener("compositionend", (e: any) => {
             this.isComposing = false;
+            updateClear();
             this.debouncedSearch((e.target as HTMLInputElement).value);
         });
-        searchInput.addEventListener("input", (e: any) => {
+        input.addEventListener("input", (e: any) => {
+            updateClear();
             if (!this.isComposing) this.debouncedSearch((e.target as HTMLInputElement).value);
         });
-        const clearBtn = searchField.createEl("button", { cls: "dida-task-search-clear" });
-        clearBtn.type = "button";
-        clearBtn.setAttribute("aria-label", this.t("taskView.clearFilters"));
-        setIconElement(clearBtn, "x");
-        clearBtn.onclick = () => {
-            searchInput.value = "";
-            this.debouncedSearch("");
-            searchInput.focus();
-        };
-        searchToggleBtn.onclick = (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (this.taskSearchExpanded) {
-                searchInput.value = "";
-                this.taskSearchExpanded = false;
-                searchField.addClass("is-collapsed");
-                searchToggleBtn.removeClass("is-active");
-                searchToggleBtn.setAttribute("aria-pressed", "false");
-                this.debouncedSearch("");
-                return;
+        input.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                this.closeTaskSearch();
             }
-            this.taskSearchExpanded = true;
-            searchField.removeClass("is-collapsed");
-            searchToggleBtn.addClass("is-active");
-            searchToggleBtn.setAttribute("aria-pressed", "true");
-            searchInput.focus();
+        });
+        clearBtn.onclick = () => {
+            input.value = "";
+            updateClear();
+            this.debouncedSearch("");
+            input.focus();
         };
 
+        const doc = this.containerEl?.ownerDocument || document;
+        doc.defaultView?.requestAnimationFrame(() => {
+            if (!this.taskSearchOpen || !input.isConnected) return;
+            input.focus();
+            try {
+                const len = input.value.length;
+                input.setSelectionRange(len, len);
+            } catch (e) { }
+        });
     }
 
     renderTaskFilterBar(container: HTMLElement) {
@@ -1531,7 +1578,7 @@ export class TaskViewSurface extends Component {
         }
         const visualDepth = Math.min(depth, 8);
         taskItem.style.setProperty("--dida-task-depth", String(visualDepth));
-        if (visualDepth === 0) taskItem.style.setProperty("--dida-task-project-inset", "8px");
+        if (visualDepth === 0) taskItem.style.setProperty("--dida-task-project-inset", "10px");
         else taskItem.style.removeProperty("--dida-task-project-inset");
         taskItem.style.paddingLeft = `calc(${visualDepth * 18}px + var(--dida-task-project-inset, 0px))`;
         if (!Platform.isMobile) taskItem.setAttribute("draggable", "true");
@@ -1871,25 +1918,12 @@ export class TaskViewSurface extends Component {
     private renderTaskHeader(container: HTMLElement): void {
         const header = container.createDiv("dida-task-header");
         // 关闭后连同图标与「滴答清单 / TickTick」标题一起隐藏，只保留右侧按钮。
-        if (this.plugin.settings.showTaskViewHeaderLogo !== false) {
+        if (this.plugin.settings.showTaskViewHeaderLogo === true) {
             const headerTitle = header.createEl("h3");
             setTextWithIcon(headerTitle, this.t("taskView.headerTitle"), "circle-check-big");
         }
 
         const headerControls = header.createDiv("dida-task-header-controls");
-
-        // 任务排列方式：按时间安排 / 按创建时间 / 按重要度（与设置页同一份配置）。
-        const sortBtn = headerControls.createEl("button", {
-            cls: "dida-timeline-btn dida-task-sort-btn"
-        });
-        setIconElement(sortBtn, "arrow-up-down");
-        sortBtn.setAttribute("aria-label", this.t("taskView.sortMode"));
-        setTooltip(sortBtn, this.t("taskView.sortMode"));
-        sortBtn.onclick = (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            this.openTaskSortMenu(sortBtn);
-        };
 
         const viewToggleBtn = headerControls.createEl("button", {
             cls: "dida-timeline-btn dida-time-block-toggle-btn"
@@ -1931,7 +1965,7 @@ export class TaskViewSurface extends Component {
         }
 
         const syncBtn = headerControls.createEl("button", {
-            cls: "dida-focus-btn"
+            cls: "dida-focus-btn dida-sync-btn"
         });
         setIconElement(syncBtn, "refresh-cw");
         this.syncButtonEl = syncBtn;
@@ -1939,6 +1973,26 @@ export class TaskViewSurface extends Component {
         syncBtn.onclick = async () => {
             await this.plugin.safeManualSync();
         };
+
+        if (this.viewMode === "task" || this.viewMode === "timeblock") {
+            const searchBtn = headerControls.createEl("button", {
+                cls: this.taskSearchOpen
+                    ? "dida-timeline-btn dida-task-search-btn is-active"
+                    : "dida-timeline-btn dida-task-search-btn"
+            });
+            searchBtn.type = "button";
+            setIconElement(searchBtn, "search");
+            const searchLabel = this.t("taskView.searchTasks");
+            searchBtn.setAttribute("aria-label", searchLabel);
+            setTooltip(searchBtn, searchLabel);
+            searchBtn.onclick = () => {
+                if (this.taskSearchOpen) {
+                    this.closeTaskSearch();
+                } else {
+                    this.openTaskSearch();
+                }
+            };
+        }
 
         if (!Platform.isMobile && this.plugin.settings.showTimelineEntry !== false) {
             const timelineBtn = headerControls.createEl("button", {
@@ -1987,6 +2041,22 @@ export class TaskViewSurface extends Component {
         }
     }
 
+    private createTaskSortButton(parent: HTMLElement): HTMLButtonElement {
+        const sortBtn = parent.createEl("button", {
+            cls: "dida-timeline-btn dida-task-sort-btn"
+        });
+        sortBtn.type = "button";
+        setIconElement(sortBtn, "arrow-up-down");
+        sortBtn.setAttribute("aria-label", this.t("taskView.sortMode"));
+        setTooltip(sortBtn, this.t("taskView.sortMode"));
+        sortBtn.onclick = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openTaskSortMenu(sortBtn);
+        };
+        return sortBtn;
+    }
+
     private openTaskSortMenu(anchor: HTMLElement): void {
         const current = normalizeDidaTaskSortMode(this.plugin.settings.taskSortMode);
         const modes: Array<{ value: DidaTaskSortMode; icon: string }> = [
@@ -2019,13 +2089,14 @@ export class TaskViewSurface extends Component {
         return JSON.stringify([
             this.viewMode,
             this.taskStatusFilter,
+            this.taskSearchOpen,
             !!settings.enableDidaNoteSync,
             !!Platform.isMobile,
             settings.showQuickDateFilters !== false,
             settings.showTimelineEntry !== false,
             settings.showProjectTimelineEntry !== false,
             settings.showPomodoroEntry !== false,
-            settings.showTaskViewHeaderLogo !== false,
+            settings.showTaskViewHeaderLogo === true,
             settings.taskComposerStyleDesktop || "",
             settings.taskComposerStyleMobile || "",
             this.getLanguage()
@@ -2063,19 +2134,25 @@ export class TaskViewSurface extends Component {
         const taskListContainer = container.createDiv("dida-task-list");
         this.composerShellSyncHandlers = [];
         this.quickDateTabsSync = null;
-        this.renderTaskFilterBar(taskListContainer);
-        if (this.plugin.settings.showQuickDateFilters !== false) {
-            this.renderQuickDateFilterTabs(taskListContainer);
-            this.quickDateTabsSync = () => {
-                const oldTabs = Array.from(taskListContainer.children).find((child) => child.classList.contains("dida-quick-date-filter-tabs"));
-                if (!oldTabs) return;
-                const temp = this.containerEl.ownerDocument.createElement("div");
-                this.renderQuickDateFilterTabs(temp);
-                const fresh = temp.firstElementChild;
-                if (fresh) oldTabs.replaceWith(fresh);
-            };
+        if (this.taskSearchOpen) {
+            this.renderTaskSearchView(taskListContainer);
+        } else {
+            this.renderTaskFilterBar(taskListContainer);
+            const filterRow = taskListContainer.createDiv("dida-task-filter-row");
+            if (this.plugin.settings.showQuickDateFilters !== false) {
+                this.renderQuickDateFilterTabs(filterRow);
+                this.quickDateTabsSync = () => {
+                    const oldTabs = filterRow.querySelector(":scope > .dida-quick-date-filter-tabs");
+                    if (!oldTabs) return;
+                    const temp = this.containerEl.ownerDocument.createElement("div");
+                    this.renderQuickDateFilterTabs(temp);
+                    const fresh = temp.firstElementChild;
+                    if (fresh) oldTabs.replaceWith(fresh);
+                };
+            }
+            this.renderTaskSearchBar(filterRow);
+            this.createTaskSortButton(filterRow);
         }
-        this.renderTaskSearchBar(taskListContainer);
         const body = taskListContainer.createDiv("dida-task-list-body");
         this.taskListBodyEl = body;
         this.taskListShellKey = shellKey;
@@ -2135,16 +2212,28 @@ export class TaskViewSurface extends Component {
         if (this.viewMode === "note" && !this.plugin.settings.enableDidaNoteSync) {
             this.viewMode = "task";
         }
+        if (this.taskSearchOpen && this.viewMode !== "task" && this.viewMode !== "timeblock") {
+            this.taskSearchOpen = false;
+            this.searchQuery = "";
+        }
         // 离开日历/时间块视图时关闭「显示方式」浮层，避免挂在 body 的旧锚点上
         if (this.viewMode !== "timeblock") {
             this.closeTimeBlockOverflowPopover();
             this.closeCalendarColorPanel();
-            this.cancelCalendarMarquee();
+            this.calendarMarquee.cancel();
             this.selection.beginRenderRows();
         }
         const container = this.scrollHost;
         container.removeClass("dida-calendar-grid-layout");
 
+        if (this.viewMode === "timeblock" && this.taskSearchOpen) {
+            this.calendarViewEl = null;
+            this.calendarViewKey = "";
+            container.removeClass("dida-time-block-view", "is-calendar-grid");
+            const body = this.ensureTaskListShell(container);
+            this.renderTaskBody(body);
+            return;
+        }
         if (this.viewMode === "note" || this.viewMode === "timeblock") {
             const auxShellKey = `aux:${this.getTaskListShellKey()}`;
             const existingList = container.querySelector(".dida-task-list") as HTMLElement | null;
@@ -2187,6 +2276,11 @@ export class TaskViewSurface extends Component {
         const entries: KeyedNodeEntry[] = [];
         const finish = () => reconcileKeyedChildren(body, entries);
 
+        if (this.taskSearchOpen) {
+            this.buildSearchResultsBodyEntries(existing, entries);
+            finish();
+            return;
+        }
         if (this.taskStatusFilter === "completed") {
             this.buildCompletedTasksBodyEntries(existing, entries);
             finish();
@@ -2627,45 +2721,136 @@ export class TaskViewSurface extends Component {
                 item = this.containerEl.ownerDocument.createElement("div");
                 existingRows.set(composite, item);
             }
-            if (item.getAttribute("data-render-signature") !== signature) {
-                item.className = "dida-task-item dida-completed-task-item";
-                item.empty();
-                item.setAttribute("data-task-id", task.id);
-                item.style.setProperty("--dida-task-project-inset", "8px");
-                this.appendTaskProjectColorStrip(item, task);
-                const mainRow = item.createDiv("dida-task-main-row");
-                const leftContent = mainRow.createDiv("dida-task-left-content");
-                const checkbox = createTaskCheckbox(task, {
-                    ariaLabel: this.t("taskView.restoreIncomplete"),
-                    checked: true,
-                    onChange: async (_checked, cb) => {
-                        cb.disabled = true;
-                        try {
-                            await this.plugin.restoreCompletedTask(task);
-                            this.renderTaskList();
-                        } catch (error: any) {
-                            cb.checked = true;
-                            cb.disabled = false;
-                            new Notice(error?.message || this.t("completed.restoreFailed"));
-                        }
-                    }
-                });
-                leftContent.appendChild(checkbox);
-                renderTaskTitleElement(leftContent, task, {
-                    completedClass: "dida-task-completed",
-                    titleClass: "dida-task-title",
-                    completed: true,
-                    clickable: true,
-                    fallbackTitle: this.t("common.untitledTask"),
-                    onClick: () => this.toggleCompletedTaskDetails(item, task)
-                });
-                this.renderTaskTagChips(item, task);
-                item.setAttribute("data-render-signature", signature);
-            }
+            this.renderCompletedTaskRow(item, task, signature);
             rowEntries.push({ key: taskKey, kind: "row", element: item });
         });
         reconcileKeyedChildren(list, rowEntries);
         entries.push({ key: "all", kind: "completed-list", element: list });
+    }
+
+    private renderCompletedTaskRow(item: HTMLElement, task: DidaTask, signature?: string): void {
+        if (signature && item.getAttribute("data-render-signature") === signature) return;
+        item.className = "dida-task-item dida-completed-task-item";
+        item.empty();
+        item.setAttribute("data-task-id", task.id);
+        item.style.setProperty("--dida-task-project-inset", "10px");
+        this.appendTaskProjectColorStrip(item, task);
+        const mainRow = item.createDiv("dida-task-main-row");
+        const leftContent = mainRow.createDiv("dida-task-left-content");
+        const checkbox = createTaskCheckbox(task, {
+            ariaLabel: this.t("taskView.restoreIncomplete"),
+            checked: true,
+            onChange: async (_checked, cb) => {
+                cb.disabled = true;
+                try {
+                    await this.plugin.restoreCompletedTask(task);
+                    this.renderTaskList();
+                } catch (error: any) {
+                    cb.checked = true;
+                    cb.disabled = false;
+                    new Notice(error?.message || this.t("completed.restoreFailed"));
+                }
+            }
+        });
+        leftContent.appendChild(checkbox);
+        renderTaskTitleElement(leftContent, task, {
+            completedClass: "dida-task-completed",
+            titleClass: "dida-task-title",
+            completed: true,
+            clickable: true,
+            fallbackTitle: this.t("common.untitledTask"),
+            onClick: () => this.toggleCompletedTaskDetails(item, task)
+        });
+        this.renderTaskTagChips(item, task);
+        if (signature) item.setAttribute("data-render-signature", signature);
+    }
+
+    /** 独立搜索界面结果：同时搜索未完成与已完成任务；空关键词不显示任何任务。 */
+    private buildSearchResultsBodyEntries(existing: Map<string, HTMLElement>, entries: KeyedNodeEntry[]): void {
+        const query = (this.searchQuery || "").trim().toLowerCase();
+        if (!query) return;
+
+        const settings = this.plugin.settings;
+        const taskByKey = this.buildTaskKeyMap();
+        const candidates = new Map<string, DidaTask>();
+        const seenDida = new Set<string>();
+        const addCandidate = (task: DidaTask | null | undefined, originalIndex?: number) => {
+            if (!task || !this.plugin.isTaskListItem(task)) return;
+            if (isTaskAbandoned(task)) return;
+            if (task.remoteDeleted || task.deletedAt) return;
+            const info = this.plugin.resolveTaskProjectInfo(task);
+            if (!settings.showArchivedProjects && info?.isArchived) return;
+            if (!this.plugin.isProjectVisible(info?.id, info?.name)) return;
+            const key = getDidaTaskTreeKey(task) || task.id;
+            if (!key || candidates.has(key)) return;
+            if (task.didaId && seenDida.has(task.didaId)) return;
+            const normalized: DidaTask = originalIndex !== undefined
+                ? ({ ...task, originalIndex } as DidaTask & { originalIndex: number })
+                : { ...task, status: 2, completed: true };
+            candidates.set(key, normalized);
+            if (task.didaId) seenDida.add(task.didaId);
+        };
+
+        (settings.tasks || []).forEach((task, index) => {
+            if (task && this.isTaskHiddenByAbandonedAncestor(task, taskByKey)) return;
+            addCandidate(task, index);
+        });
+        (settings.completedTasks || []).forEach((task) => addCandidate(task));
+
+        const matches: DidaTask[] = [];
+        candidates.forEach((task) => {
+            const info = this.plugin.resolveTaskProjectInfo(task);
+            const projectName = info?.name || task.projectName || "";
+            const text = [
+                task.title,
+                task.content,
+                task.desc,
+                task.projectName,
+                projectName,
+                ...(Array.isArray(task.tags) ? task.tags : [])
+            ].filter((value) => typeof value === "string" && value.length > 0).join("\n").toLowerCase();
+            if (text.includes(query)) matches.push(task);
+        });
+        if (matches.length === 0) {
+            entries.push(this.buildEmptyStateEntry(existing, "search-empty", this.t("taskView.noSearchResults")));
+            return;
+        }
+
+        const list = this.buildKeyedTaskContainer(existing, "search-list", "all", "dida-project-tasks dida-search-results", "");
+        list.removeAttribute("data-task-row-scope");
+        const existingRows = this.collectKeyedChildren(list);
+        const rowEntries: KeyedNodeEntry[] = [];
+        matches.forEach((task) => {
+            const taskKey = getDidaTaskTreeKey(task) || task.id;
+            if (!taskKey) return;
+            const completed = task.status === 2;
+            const composite = `row::${taskKey}`;
+            let item = existingRows.get(composite);
+            if (!item) {
+                item = this.containerEl.ownerDocument.createElement("div");
+                existingRows.set(composite, item);
+            }
+            const signature = JSON.stringify([
+                buildTaskSignature(task),
+                completed,
+                this.getLanguage(),
+                this.plugin.settings.enableDidaNoteSync === true,
+                this.plugin.settings.hideAllDayTimeRange === true
+            ]);
+            if (item.getAttribute("data-render-signature") !== signature) {
+                if (completed) {
+                    this.renderCompletedTaskRow(item, task);
+                } else {
+                    this.renderTaskRowRoot(item, task, taskKey, 0, "", null);
+                }
+                item.setAttribute("data-render-signature", signature);
+            }
+            item.setAttribute("data-task-key", taskKey);
+            item.setAttribute("data-task-id", task.id);
+            rowEntries.push({ key: taskKey, kind: "row", element: item });
+        });
+        reconcileKeyedChildren(list, rowEntries);
+        entries.push({ key: "all", kind: "search-list", element: list });
     }
 
     private buildArchivedTaskSectionsEntries(
@@ -2817,6 +3002,13 @@ export class TaskViewSurface extends Component {
         const canReuse = this.calendarViewKey === structureKey
             && this.calendarViewEl === container
             && !!container.firstElementChild;
+        const reorderSnapshot = canReuse
+            ? captureReorderRects(
+                container,
+                ".dida-calendar-task-chip, .dida-calendar-month-span-bar, .dida-time-block-item",
+                ["data-task-key", "data-all-day-key", "data-bar-key", "data-chip-key"]
+            )
+            : null;
         if (canReuse) {
             this.updateCalendarViewContent(container);
         } else {
@@ -2834,6 +3026,7 @@ export class TaskViewSurface extends Component {
             this.calendarViewKey = structureKey;
             this.calendarViewEl = container;
         }
+        playReorderRects(container, reorderSnapshot);
         this.recordCalendarRenderedTaskRows();
         this.syncOpenDetailsAfterCalendarRender();
     }
@@ -4112,113 +4305,6 @@ export class TaskViewSurface extends Component {
         this.selection.handleTaskRowSelectionClick(event, task);
     }
 
-    /** Ctrl/Cmd + 左键在日历内容区拖拽框选；Shift/Ctrl 点击本身由 click 捕获走选择控制器。 */
-    private handleCalendarMarqueeMouseDown(event: MouseEvent): void {
-        if (Platform.isMobile || this.viewMode !== "timeblock") return;
-        if (event.button !== 0 || this.calendarMarqueeCancel) return;
-        if (!(event.ctrlKey || event.metaKey || event.shiftKey)) return;
-        const target = event.target instanceof Element ? event.target : null;
-        if (!target) return;
-        if (target.closest("input, textarea, [contenteditable='true']")) return;
-        const surface = target.closest<HTMLElement>(".dida-calendar-month-grid, .dida-week-time-all-day, .dida-week-time-body, .dida-time-block-container");
-        if (!surface) return;
-        // 捕获阶段截断，避免点到任务块触发拖拽/缩放，或点到网格空白创建时间段草稿。
-        event.preventDefault();
-        event.stopPropagation();
-        if (!(event.ctrlKey || event.metaKey)) return;
-
-        const doc = this.containerEl.ownerDocument || document;
-        const startX = event.clientX;
-        const startY = event.clientY;
-        let lastX = startX;
-        let lastY = startY;
-        let moved = false;
-        let finished = false;
-        let boxEl: HTMLElement | null = null;
-        const point = (x: number, y: number) => ({
-            left: Math.min(startX, x),
-            top: Math.min(startY, y),
-            right: Math.max(startX, x),
-            bottom: Math.max(startY, y)
-        });
-        const cleanup = (apply: boolean) => {
-            if (finished) return;
-            finished = true;
-            doc.removeEventListener("mousemove", onMouseMove, true);
-            doc.removeEventListener("mouseup", onMouseUp, true);
-            window.removeEventListener("keydown", onKeyDown, true);
-            window.removeEventListener("blur", onWindowBlur);
-            this.calendarMarqueeCancel = null;
-            this.containerEl.removeClass("is-calendar-marquee-active");
-            boxEl?.remove();
-            boxEl = null;
-            if (apply && moved) {
-                this.selectCalendarTasksInRect(point(lastX, lastY));
-                try { this.gestures.suppressNextClickAfterDrag(); } catch (e) { }
-            }
-        };
-        const onMouseMove = (moveEvent: MouseEvent) => {
-            lastX = moveEvent.clientX;
-            lastY = moveEvent.clientY;
-            if (!moved) {
-                if (Math.hypot(lastX - startX, lastY - startY) < 4) return;
-                moved = true;
-                this.containerEl.addClass("is-calendar-marquee-active");
-                boxEl = doc.createElement("div");
-                boxEl.className = "dida-calendar-marquee-box";
-                doc.body.appendChild(boxEl);
-            }
-            const rect = point(lastX, lastY);
-            if (boxEl) {
-                boxEl.style.left = `${rect.left}px`;
-                boxEl.style.top = `${rect.top}px`;
-                boxEl.style.width = `${rect.right - rect.left}px`;
-                boxEl.style.height = `${rect.bottom - rect.top}px`;
-            }
-        };
-        const onMouseUp = (upEvent: MouseEvent) => {
-            lastX = upEvent.clientX;
-            lastY = upEvent.clientY;
-            cleanup(true);
-        };
-        const onKeyDown = (keyEvent: KeyboardEvent) => {
-            if (keyEvent.key !== "Escape" && keyEvent.keyCode !== 27) return;
-            keyEvent.preventDefault();
-            keyEvent.stopImmediatePropagation();
-            cleanup(false);
-            try { this.gestures.suppressNextClickAfterDrag(); } catch (e) { }
-        };
-        const onWindowBlur = () => cleanup(false);
-        this.calendarMarqueeCancel = () => cleanup(false);
-        doc.addEventListener("mousemove", onMouseMove, true);
-        doc.addEventListener("mouseup", onMouseUp, true);
-        window.addEventListener("keydown", onKeyDown, true);
-        window.addEventListener("blur", onWindowBlur);
-    }
-
-    private cancelCalendarMarquee(): void {
-        this.calendarMarqueeCancel?.();
-        this.calendarMarqueeCancel = null;
-    }
-
-    private selectCalendarTasksInRect(rect: { left: number; top: number; right: number; bottom: number }): void {
-        if (rect.right <= rect.left || rect.bottom <= rect.top) return;
-        const host = this.containerEl?.children?.[1] as HTMLElement | null;
-        if (!host) return;
-        const taskByKey = this.buildTaskKeyMap();
-        const keys: string[] = [];
-        host.querySelectorAll<HTMLElement>(CALENDAR_TASK_SELECTABLE_SELECTOR).forEach((el) => {
-            const key = el.getAttribute("data-task-key") || "";
-            if (!key || !taskByKey.has(key)) return;
-            const elRect = el.getBoundingClientRect();
-            if (elRect.width <= 0 || elRect.height <= 0) return;
-            if (elRect.right <= rect.left || elRect.left >= rect.right || elRect.bottom <= rect.top || elRect.top >= rect.bottom) return;
-            keys.push(key);
-        });
-        if (!keys.length) return;
-        this.selection.selectTaskKeys(keys, { additive: true });
-    }
-
     renderTimeBlocks(container: HTMLElement) {
         let blockContainer = container.querySelector(":scope > .dida-time-block-container") as HTMLElement | null;
         if (!blockContainer) blockContainer = container.createDiv("dida-time-block-container");
@@ -4363,10 +4449,12 @@ export class TaskViewSurface extends Component {
         };
 
         /** 移除时间网格里的空心虚线落点框（拖出网格 / 结束拖拽时）。 */
-        const removeDropPreview = () => {
+        const removeDropPreview = (restoreColumns: boolean = true) => {
             if (dropPreview && dropPreview.parentElement) dropPreview.parentElement.removeChild(dropPreview);
             dropPreview = null;
-            if (timeGrid) this.restoreTimeGridColumns(dropColumnSnapshots);
+            if (!timeGrid) return;
+            if (restoreColumns) this.restoreTimeGridColumns(dropColumnSnapshots);
+            else dropColumnSnapshots.clear();
         };
 
         /**
@@ -4472,13 +4560,14 @@ export class TaskViewSurface extends Component {
             if (ghost) updateGhost();
         };
 
-        const cleanupDrag = () => {
+        const cleanupDrag = (restoreColumns: boolean = true) => {
             if (scrollHost) scrollHost.removeEventListener("scroll", onDragScroll);
+            this.containerEl.removeClass("is-time-block-drag-active");
             item.classList.remove("dragging");
             if (timeGrid) timeGrid.classList.remove("is-task-drop-active");
             if (ghost && ghost.parentElement) ghost.parentElement.removeChild(ghost);
             if (ghostTime && ghostTime.parentElement) ghostTime.parentElement.removeChild(ghostTime);
-            removeDropPreview();
+            removeDropPreview(restoreColumns);
             ghost = null;
             ghostTime = null;
             this.gestures.hideTimeDropGuides();
@@ -4503,6 +4592,7 @@ export class TaskViewSurface extends Component {
                 lastX = point.x;
                 lastY = point.y;
                 if (!ghost) {
+                    this.containerEl.addClass("is-time-block-drag-active");
                     // 跟手预览用任务块克隆：看起来就是任务本身被拎起来拖，
                     // 落点时间单独用小提示条显示。克隆要在 .dragging 变淡前复制。
                     const rect = item.getBoundingClientRect();
@@ -4532,8 +4622,9 @@ export class TaskViewSurface extends Component {
                 const over = !!rect
                     && point.x >= rect.left && point.x <= rect.right
                     && point.y >= rect.top && point.y <= rect.bottom;
-                cleanupDrag();
-                if (dragged && over && rect) {
+                const willReschedule = dragged && over && !!rect;
+                cleanupDrag(!willReschedule);
+                if (willReschedule && rect) {
                     const startMins = dropRangeStartAt(point.y, rect);
                     const endMins = startMins + 60;
                     const sDate = dateAtMinutes(this.selectedDate!, startMins);
@@ -5394,15 +5485,14 @@ export class TaskViewSurface extends Component {
         for (const child of Array.from(grid.children || []) as HTMLElement[]) {
             if (child.hasAttribute("data-time-block-key") && !desired.has(child)) child.remove();
         }
-        let prev: Element | null = anchor;
+        // 任务块全部绝对定位（top/left/width/height 决定位置），DOM 顺序不影响布局。
+        // 像普通列表那样 insertBefore 重排已有节点会取消该节点的 CSS 过渡，导致改期后任务块瞬移；
+        // 这里只把新增块挂到网格、移除旧块，已有块保持原位以保留过渡动画。
         for (const entry of managed) {
             const el = entry.element;
-            if (prev) {
-                if (prev.nextElementSibling !== el) grid.insertBefore(el, prev.nextElementSibling);
-            } else if (grid.firstElementChild !== el) {
-                grid.insertBefore(el, grid.firstElementChild);
-            }
-            prev = el;
+            if (el.parentElement === grid) continue;
+            if (anchor && anchor.parentElement === grid) grid.insertBefore(el, anchor.nextElementSibling);
+            else grid.appendChild(el);
         }
     }
 
@@ -5833,6 +5923,7 @@ export class TaskViewSurface extends Component {
             block.className = "dida-time-block-task";
             block.empty();
             const pointTimeTask = isPointTimeGridTask(task);
+            const shortTimedTask = !pointTimeTask && (segment.end - segment.start) < 30;
             // 单点时间块的顶边对齐时刻线，所以 top 直接取单点时刻（segment.end），
             // 块高由内容撑开并向下延伸；合成 15 分钟段只用于逻辑日归属与时间段判定。
             const topPct = ((pointTimeTask ? segment.end : segment.start) / 1440) * 100;
@@ -5845,6 +5936,11 @@ export class TaskViewSurface extends Component {
             const subtaskDepth = this.getTimeBlockDepth(task);
             if (subtaskDepth > 0) {
                 block.classList.add("dida-time-block-subtask");
+            }
+            // 时间段转为时间点任务时复用同一块 DOM，必须清掉旧的固定 height 内联样式，
+            // 否则时间点块会保留原来一小时的块高，无法按内容自适应。
+            if (pointTimeTask) {
+                block.style.removeProperty("height");
             }
             block.setCssStyles({
                 top: topPct + "%",
@@ -5865,6 +5961,7 @@ export class TaskViewSurface extends Component {
             });
             content.appendChild(cb);
             if (pointTimeTask) block.classList.add("is-point-time");
+            if (shortTimedTask) block.classList.add("dida-time-block-short");
             const taskText = content.createDiv("dida-time-block-task-text");
             const titleDiv = renderTaskTitleElement(taskText, task, {
                 tag: "div",
@@ -6245,7 +6342,7 @@ export class TaskViewSurface extends Component {
                 if (dragLastClientY === null) return;
                 applyBlockMove(dragLastClientX ?? 0, dragLastClientY);
             };
-            const endBlockDrag = () => {
+            const endBlockDrag = (restoreVisualState: boolean = true) => {
                 if (dragScrollHost) dragScrollHost.removeEventListener("scroll", onDragScroll);
                 hideCancelDropHint();
                 dragLastClientY = null;
@@ -6260,9 +6357,16 @@ export class TaskViewSurface extends Component {
                 dragPreview = null;
                 originPlaceholder = null;
                 block.removeClass("is-time-block-dragging");
-                block.setCssStyles({ top: originalBlockTop, height: originalBlockHeight });
-                this.restoreTimeGridColumns(dragColumnSnapshots);
-                if (timeLabel) timeLabel.textContent = originalLabelText;
+                this.containerEl.removeClass("is-time-block-drag-active");
+                if (restoreVisualState) {
+                    block.setCssStyles({ top: originalBlockTop, height: originalBlockHeight });
+                    this.restoreTimeGridColumns(dragColumnSnapshots);
+                    if (timeLabel) timeLabel.textContent = originalLabelText;
+                } else {
+                    // 松手后会立即按新时间重排：保留预览阶段的列位置与块位置，
+                    // 避免先恢复到旧列再跳到新列导致避让动画重新播放。
+                    dragColumnSnapshots.clear();
+                }
                 this.gestures.hideTimeDropGuides();
             };
 
@@ -6292,11 +6396,16 @@ export class TaskViewSurface extends Component {
                     };
                     dragLastClientY = point.y;
                     dragLastClientX = point.x;
-                    block.addClass("is-time-block-dragging");
-                    block.setCssStyles({ height: `${startHeight / height * 100}%` });
-                    if (dragScrollHost) dragScrollHost.addEventListener("scroll", onDragScroll, { passive: true });
                 },
                 move: (point) => {
+                    if (dragState && !block.hasClass("is-time-block-dragging")) {
+                        // 超过阈值真正开始拖动后才进入拖拽态；提前加类会禁用任务块 pointer-events，
+                        // 导致普通单击松开时 click 落到网格上，打不开任务详情。
+                        block.addClass("is-time-block-dragging");
+                        this.containerEl.addClass("is-time-block-drag-active");
+                        block.setCssStyles({ height: `${dragState.startHeight / dragState.height * 100}%` });
+                        if (dragScrollHost) dragScrollHost.addEventListener("scroll", onDragScroll, { passive: true });
+                    }
                     dragLastClientY = point.y;
                     dragLastClientX = point.x;
                     applyBlockMove(point.x, point.y);
@@ -6305,7 +6414,12 @@ export class TaskViewSurface extends Component {
                     const parentHeight = block.parentElement ? block.parentElement.offsetHeight : 0;
                     const deltaMinutes = dragState ? dragState.deltaMinutes : 0;
                     const cancelTimeTarget = dragged && this.gestures.isTimeBlockCancelDropPoint(dragGrid, point.x, point.y);
-                    endBlockDrag();
+                    const idx = dragged && !cancelTimeTarget && parentHeight && deltaMinutes
+                        ? this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id)
+                        : -1;
+                    const willReschedule = dragged && !cancelTimeTarget && !!parentHeight && !!deltaMinutes && idx !== -1;
+                    // 提交改期/取消时间时不要先把列恢复回旧位置，否则会触发避让任务重新播放动画。
+                    endBlockDrag(!(cancelTimeTarget || willReschedule));
                     // 没真正拖动过（纯点击）不落定，避免无谓的保存 + 重建列表
                     if (!dragged) return;
                     if (cancelTimeTarget) {
@@ -6316,7 +6430,6 @@ export class TaskViewSurface extends Component {
                     // 拖动整块：多天任务整体平移，保持时长与跨天关系。
                     // 增量取拖动预览阶段按真实区间算出的 delta，而不是 block.offsetTop：
                     // 跨逻辑日被裁剪的任务预览块顶部会贴住网格顶/底，不能反推位移。
-                    const idx = this.plugin.settings.tasks.findIndex(t => task.didaId ? t.didaId === task.didaId : t.id === task.id);
                     if (idx === -1) return;
                     // 基准取当前 settings 而不是渲染时快照 `start`/`end`/`segment`：上一次手势
                     // 保存后列表重建可能还在排队（手势期间暂停重建），快照里的日期已过时，
@@ -6379,7 +6492,7 @@ export class TaskViewSurface extends Component {
         };
         const detailsTask = this.taskDetailsTask;
         const menuTask: DidaTask | null = this.taskContextMenu ? this.taskContextMenu.getTask() : null;
-        host.querySelectorAll<HTMLElement>(".dida-task-item, .dida-calendar-task-chip, .dida-calendar-month-span-bar").forEach((el) => {
+        host.querySelectorAll<HTMLElement>(`.dida-task-item, ${CALENDAR_TASK_SELECTABLE_SELECTOR}`).forEach((el) => {
             el.classList.toggle("is-task-active", matches(el, detailsTask) || matches(el, menuTask));
         });
     }

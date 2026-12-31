@@ -944,6 +944,11 @@
     border-color: rgba(255, 255, 255, 0.18);
 }
 
+.dida-agenda-row.is-task-active .dida-agenda-card {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+}
+
 .dida-agenda-row.is-completed .dida-agenda-card {
     opacity: 0.55;
 }

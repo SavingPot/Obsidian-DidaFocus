@@ -409,6 +409,21 @@ input[type="checkbox"].dida-priority-low:checked:hover {
     flex: 0 0 auto;
 }
 
+/* 通用 Ctrl/Cmd 框选：拖拽期间禁止文本选择，选框固定定位覆盖宿主 */
+.is-selection-marquee-active {
+    user-select: none;
+}
+
+.dida-selection-marquee-box {
+    position: fixed;
+    z-index: var(--layer-menu, 65);
+    box-sizing: border-box;
+    border: 1px solid var(--interactive-accent);
+    border-radius: var(--dida-radius-sm);
+    background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+    pointer-events: none;
+}
+
 /* 多选：行首选择勾（多选模式下替代完成勾选框） */
 .dida-task-select-marker {
     display: none;

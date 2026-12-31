@@ -182,6 +182,8 @@
 /* 右键菜单 / 详情浮层指向的行：与任务列表的 is-task-active 同口径加深底色 */
 .dida-inline-task-item.is-task-active {
     background-color: color-mix(in srgb, var(--text-normal) 9%, transparent);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
 }
 
 /* ── 空 didafocus 块：挂载完整任务视图（与侧边栏同一个 TaskView） ────────────── */

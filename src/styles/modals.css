@@ -1602,6 +1602,18 @@
     background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
 }
 
+.dida-quadrant-task.is-task-active,
+.dida-quadrant-task.is-task-active:hover {
+    background: color-mix(in srgb, var(--text-normal) 9%, transparent);
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+}
+
+.dida-quadrant-task.is-task-selected.is-task-active,
+.dida-quadrant-task.is-task-selected.is-task-active:hover {
+    background: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
+}
+
 .dida-quadrant-checkbox {
     margin: 2px 0 0;
     flex: 0 0 auto;
